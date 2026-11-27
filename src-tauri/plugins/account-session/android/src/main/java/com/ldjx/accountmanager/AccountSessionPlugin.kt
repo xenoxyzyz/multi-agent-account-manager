@@ -147,7 +147,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 }
                 invoke.resolve(ret)
             } catch (t: Throwable) {
-                invoke.reject(t.message ?: "检测 Android WebView 能力异常")
+                invoke.reject(t.message ?: "Failed to check Android WebView capabilities")
             }
         }
     }
@@ -157,13 +157,13 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(OpenSessionArgs::class.java)
         activity.runOnUiThread {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                invoke.reject("系统 WebView 不支持 MULTI_PROFILE")
+                invoke.reject("The system WebView does not support MULTI_PROFILE")
                 return@runOnUiThread
             }
             if (args.isColdStart) {
                 val allNames = ProfileStore.getInstance().allProfileNames
                 if (!allNames.contains(args.uuid)) {
-                    invoke.reject("已提交账号的 Profile 不存在")
+                    invoke.reject("The committed account profile does not exist")
                     return@runOnUiThread
                 }
             }
@@ -185,7 +185,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
 
             val existing = AccountSessionCoordinator.beginSession(spec)
             if (!AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)) {
-                invoke.reject("切换请求已过期")
+                invoke.reject("The switch request has expired")
                 return@runOnUiThread
             }
             if (existing != null && !existing.isFinishing && !existing.isDestroyed) {
@@ -230,7 +230,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                     return@runOnUiThread
                 }
                 if (AccountSessionCoordinator.isUuidActive(args.uuid)) {
-                    invoke.reject("目标 Profile 视图尚未销毁")
+                    invoke.reject("The target profile view has not been destroyed yet")
                     return@runOnUiThread
                 }
                 RecentAccountPages.discardProfile(args.uuid)
@@ -238,13 +238,13 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 if (store.allProfileNames.contains(args.uuid)) {
                     val deleted = store.deleteProfile(args.uuid)
                     if (!deleted) {
-                        invoke.reject("系统 Profile 正在被占用，待下次启动重试")
+                        invoke.reject("The system profile is in use; retry on the next launch")
                         return@runOnUiThread
                     }
                 }
                 invoke.resolve(JSObject())
             } catch (t: Throwable) {
-                invoke.reject(t.message ?: "删除 Android Profile 失败")
+                invoke.reject(t.message ?: "Failed to delete Android profile")
             }
         }
     }
@@ -255,18 +255,18 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         activity.runOnUiThread {
             try {
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                    invoke.reject("系统 WebView 不支持 MULTI_PROFILE")
+                    invoke.reject("The system WebView does not support MULTI_PROFILE")
                     return@runOnUiThread
                 }
                 val cookies = ProfileStore.getInstance().getProfile(args.uuid)
                     ?.cookieManager?.getCookie(args.url)
                 if (cookies.isNullOrEmpty()) {
-                    invoke.reject("该账号暂无可复制的 Cookie，请先登录")
+                    invoke.reject("There are no cookies to copy for this account. Please sign in first.")
                     return@runOnUiThread
                 }
                 val clipboard = activity.getSystemService(ClipboardManager::class.java)
                 if (clipboard == null) {
-                    invoke.reject("无法写入系统剪贴板，请重试")
+                    invoke.reject("Unable to write to the system clipboard. Please try again.")
                     return@runOnUiThread
                 }
                 val clip = ClipData.newPlainText("Cookie", cookies)
@@ -278,7 +278,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 clipboard.setPrimaryClip(clip)
                 invoke.resolve(JSObject())
             } catch (error: Exception) {
-                invoke.reject("复制 Cookie 失败，请稍后重试")
+                invoke.reject("Failed to copy cookies. Please try again later.")
             }
         }
     }
@@ -289,12 +289,12 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         activity.runOnUiThread {
             try {
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                    invoke.reject("系统 WebView 不支持 MULTI_PROFILE")
+                    invoke.reject("The system WebView does not support MULTI_PROFILE")
                     return@runOnUiThread
                 }
                 val cookieManager = ProfileStore.getInstance().getProfile(args.uuid)?.cookieManager
                 if (cookieManager == null) {
-                    invoke.reject("无法访问该账号的隔离 Cookie 存储")
+                    invoke.reject("Unable to access this account’s isolated cookie storage")
                     return@runOnUiThread
                 }
                 cookieManager.setAcceptCookie(true)
@@ -307,7 +307,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 cookieManager.flush()
                 invoke.resolve(JSObject())
             } catch (error: Exception) {
-                invoke.reject("导入 Cookie 失败，请检查格式后重试")
+                invoke.reject("Failed to import cookies. Check the format and try again.")
             }
         }
     }
@@ -332,7 +332,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         activity.runOnUiThread {
             try {
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                    invoke.reject("系统 WebView 不支持 MULTI_PROFILE")
+                    invoke.reject("The system WebView does not support MULTI_PROFILE")
                     return@runOnUiThread
                 }
                 val cookieManager = ProfileStore.getInstance().getProfile(args.uuid)?.cookieManager
@@ -375,7 +375,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 }
                 invoke.resolve(ret)
             } catch (error: Exception) {
-                invoke.reject("导出 Cookie 失败，请稍后重试")
+                invoke.reject("Failed to export cookies. Please try again later.")
             }
         }
     }
@@ -388,7 +388,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 val uri = Uri.parse(args.url)
                 val scheme = uri.scheme?.lowercase() ?: ""
                 if (scheme != "http" && scheme != "https") {
-                    invoke.reject("仅允许打开 http/https 外部链接")
+                    invoke.reject("Only HTTP/HTTPS external links can be opened")
                     return@runOnUiThread
                 }
                 val intent = Intent(Intent.ACTION_VIEW, uri).apply {
@@ -398,7 +398,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 activity.startActivity(intent)
                 invoke.resolve(JSObject())
             } catch (t: Throwable) {
-                invoke.reject(t.message ?: "无法调用系统浏览器打开链接")
+                invoke.reject(t.message ?: "Unable to open the link in the system browser")
             }
         }
     }
@@ -422,7 +422,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                             if (n <= 0) break
                             totalRead += n
                             if (totalRead > 2 * 1024 * 1024) {
-                                throw IllegalStateException("响应内容过大")
+                                throw IllegalStateException("Response is too large")
                             }
                             out.write(buf, 0, n)
                         }
@@ -437,7 +437,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 }
                 invoke.resolve(ret)
             } catch (t: Throwable) {
-                invoke.reject(t.message ?: "网络请求失败")
+                invoke.reject(t.message ?: "Network request failed")
             } finally {
                 conn?.disconnect()
             }
@@ -452,11 +452,11 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 val method = args.method.uppercase()
                 if (method !in setOf("GET", "POST", "DELETE")) {
-                    throw IllegalArgumentException("不支持的 HTTP 方法")
+                    throw IllegalArgumentException("Unsupported HTTP method")
                 }
                 val parsed = URL(args.url)
                 if (!parsed.protocol.equals("https", ignoreCase = true)) {
-                    throw IllegalArgumentException("仅允许 HTTPS 中转地址")
+                    throw IllegalArgumentException("Only HTTPS relay URLs are allowed")
                 }
                 conn = (parsed.openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
@@ -486,7 +486,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                             if (n <= 0) break
                             totalRead += n
                             if (totalRead > 4 * 1024 * 1024) {
-                                throw IllegalStateException("响应内容过大")
+                                throw IllegalStateException("Response is too large")
                             }
                             out.write(buf, 0, n)
                         }
@@ -501,7 +501,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 }
                 invoke.resolve(ret)
             } catch (t: Throwable) {
-                invoke.reject(t.message ?: "网络请求失败")
+                invoke.reject(t.message ?: "Network request failed")
             } finally {
                 conn?.disconnect()
             }
@@ -536,12 +536,12 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         downloaded = 0L,
                         total = null,
                         percent = 0,
-                        message = "正在连接下载服务器...",
+                        message = "Connecting to the download server...",
                     )
                     conn = openHttpConnection(args.url, args.userAgent, null, 60_000)
                     val status = conn.responseCode
                     if (status !in 200..299) {
-                        throw IllegalStateException("下载更新包失败（HTTP $status）")
+                        throw IllegalStateException("Failed to download the update package (HTTP $status)")
                     }
                     val totalBytes = conn.contentLengthLong.takeIf { it > 0L }
                     val digest = MessageDigest.getInstance("SHA-256")
@@ -571,7 +571,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                                         downloaded = downloaded,
                                         total = totalBytes,
                                         percent = pct,
-                                        message = "正在下载安装包...",
+                                        message = "Downloading the installer...",
                                     )
                                 }
                             }
@@ -584,12 +584,12 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         downloaded = downloaded,
                         total = totalBytes,
                         percent = 100,
-                        message = "正在校验安装包完整性...",
+                        message = "Verifying installer integrity...",
                     )
                     val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
                     if (expectedSha != null && actualSha != expectedSha) {
                         partFile.delete()
-                        throw IllegalStateException("安装包 SHA-256 校验失败，请重试")
+                        throw IllegalStateException("Installer SHA-256 verification failed. Please try again.")
                     }
 
                     if (targetFile.exists()) {
@@ -624,7 +624,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
                             activity.startActivity(permIntent)
-                            val msg = "请先开启“允许安装未知来源应用”，开启后返回再次点击安装"
+                            val msg = "Enable “Allow installation of unknown apps,” then return and tap Install again."
                             AccountSessionCoordinator.emitUpdateProgress(
                                 stage = "needs_permission",
                                 downloaded = targetFile.length(),
@@ -650,7 +650,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         activity.startActivity(installIntent)
-                        val msg = "已调起系统安装器，请按提示完成覆盖更新"
+                        val msg = "System installer opened. Follow the prompts to install the update."
                         AccountSessionCoordinator.emitUpdateProgress(
                             stage = "ready",
                             downloaded = targetFile.length(),
@@ -664,7 +664,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         }
                         invoke.resolve(ret)
                     } catch (t: Throwable) {
-                        val err = t.message ?: "调起系统安装器失败"
+                        val err = t.message ?: "Failed to open the system installer"
                         AccountSessionCoordinator.emitUpdateProgress("error", 0L, null, null, err)
                         invoke.reject(err)
                     }
@@ -673,7 +673,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 if (partFile.exists()) {
                     partFile.delete()
                 }
-                val err = t.message ?: "下载更新包失败"
+                val err = t.message ?: "Failed to download the update package"
                 AccountSessionCoordinator.emitUpdateProgress("error", 0L, null, null, err)
                 invoke.reject(err)
             } finally {
@@ -690,7 +690,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     ): HttpURLConnection {
         var currentUrl = URL(rawUrl)
         if (!currentUrl.protocol.equals("https", ignoreCase = true)) {
-            throw IllegalArgumentException("仅允许 HTTPS 更新地址")
+            throw IllegalArgumentException("Only HTTPS update URLs are allowed")
         }
         for (hop in 0 until 10) {
             val conn = (currentUrl.openConnection() as HttpURLConnection).apply {
@@ -714,18 +714,18 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 val location = conn.getHeaderField("Location")
                 conn.disconnect()
                 if (location.isNullOrEmpty()) {
-                    throw IllegalStateException("重定向缺少 Location 头")
+                    throw IllegalStateException("Redirect is missing the Location header")
                 }
                 val nextUrl = URL(currentUrl, location)
                 if (!nextUrl.protocol.equals("https", ignoreCase = true)) {
-                    throw IllegalStateException("重定向到非 HTTPS 地址已被拒绝")
+                    throw IllegalStateException("Redirect to a non-HTTPS URL was blocked")
                 }
                 currentUrl = nextUrl
                 continue
             }
             return conn
         }
-        throw IllegalStateException("网络重定向次数过多")
+        throw IllegalStateException("Too many network redirects")
     }
 
     @Command
@@ -746,7 +746,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 val intent = Intent(activity, QrScannerActivity::class.java)
                 activity.startActivity(intent)
             } catch (t: Throwable) {
-                invoke.reject(t.message ?: "无法打开扫码界面")
+                invoke.reject(t.message ?: "Unable to open the QR scanner")
             }
         }
     }

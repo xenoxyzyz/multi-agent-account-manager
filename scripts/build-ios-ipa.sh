@@ -22,7 +22,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --re
 LIB_SRC="$ROOT_DIR/src-tauri/target/aarch64-apple-ios/release/libmulti_agent_account_manager_lib.a"
 LIB_DST_DIR="$ROOT_DIR/src-tauri/gen/apple/Externals/arm64/release"
 if [ ! -f "$LIB_SRC" ]; then
-  echo "未找到编译后的 iOS 静态库: $LIB_SRC" >&2
+  echo "Compiled iOS static library not found: $LIB_SRC" >&2
   exit 1
 fi
 mkdir -p "$LIB_DST_DIR"
@@ -35,6 +35,7 @@ fi
 
 python3 - "$ROOT_DIR/src-tauri/gen/apple/project.yml" "$HAS_IOS_RUNTIME" <<'PY'
 import pathlib
+import re
 import sys
 
 path = pathlib.Path(sys.argv[1])
@@ -51,24 +52,25 @@ if "- sdk: AVFoundation.framework" not in text:
     if anchor in text:
         text = text.replace(anchor, anchor + "      - sdk: AVFoundation.framework\n", 1)
 
-text = text.replace("      PRODUCT_NAME: 叠号\n", "      PRODUCT_NAME: AccountManager\n")
+text = re.sub(r"(?m)^      PRODUCT_NAME:.*$", "      PRODUCT_NAME: AccountManager", text)
 if "        CFBundleDisplayName:" not in text:
     text = text.replace(
         "        LSRequiresIPhoneOS: true\n",
-        "        CFBundleDisplayName: 叠号\n        LSRequiresIPhoneOS: true\n",
+        "        CFBundleDisplayName: Multi-Agent Account Manager\n        LSRequiresIPhoneOS: true\n",
         1,
     )
 if "        NSLocalNetworkUsageDescription:" not in text:
     text = text.replace(
         "        LSRequiresIPhoneOS: true\n",
-        "        LSRequiresIPhoneOS: true\n        NSLocalNetworkUsageDescription: 用于局域网多端加密同步账号与登录态\n",
+        "        LSRequiresIPhoneOS: true\n        NSLocalNetworkUsageDescription: Use the local network to sync accounts and login sessions securely across devices\n",
         1,
     )
 if "        NSCameraUsageDescription:" not in text:
-    text = text.replace(
-        "        NSLocalNetworkUsageDescription: 用于局域网多端加密同步账号与登录态\n",
-        "        NSLocalNetworkUsageDescription: 用于局域网多端加密同步账号与登录态\n        NSCameraUsageDescription: 用于扫描局域网同步二维码，快速导入账号与登录态\n",
-        1,
+    text = re.sub(
+        r"(?m)^(        NSLocalNetworkUsageDescription:).*$",
+        r"\1 Use the local network to sync accounts and login sessions securely across devices\n        NSCameraUsageDescription: Scan sync QR codes to quickly import accounts and login sessions",
+        text,
+        count=1,
     )
 
 text = text.replace("      - path: LaunchScreen.storyboard\n", "")
@@ -143,7 +145,7 @@ SKIP_TAURI_XCODE_SCRIPT=1 xcodebuild \
 
 APP_PATH="$(find "$BUILD_DIR" -maxdepth 1 -name '*.app' -print -quit)"
 if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
-  echo "未找到构建产物 .app" >&2
+  echo "Built .app bundle not found" >&2
   exit 1
 fi
 
