@@ -980,6 +980,295 @@ pub async fn delete_relay_drop(
   }
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebDavTestResult {
+  pub ok: bool,
+  pub remote_url: String,
+  pub file_exists: bool,
+  pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebDavPushResult {
+  pub remote_url: String,
+  pub account_count: usize,
+  pub cookie_account_count: usize,
+  pub size_bytes: usize,
+}
+
+fn is_local_or_private_host(host: &str) -> bool {
+  let clean = host.trim().trim_start_matches('[').trim_end_matches(']');
+  let lower = clean.to_ascii_lowercase();
+  if lower == "localhost" || lower.ends_with(".local") {
+    return true;
+  }
+  if let Ok(ip) = lower.parse::<IpAddr>() {
+    return match ip {
+      IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+      IpAddr::V6(v6) => v6.is_loopback(),
+    };
+  }
+  false
+}
+
+pub fn normalize_webdav_target(
+  raw_url: &str,
+  raw_filename: Option<&str>,
+) -> Result<(String, String, String), String> {
+  let trimmed_url = raw_url.trim();
+  if trimmed_url.is_empty() {
+    return Err("Enter the WebDAV server URL (e.g., https://dav.jianguoyun.com/dav/)".to_string());
+  }
+  let mut parsed = Url::parse(trimmed_url).map_err(|_| "Invalid WebDAV server URL".to_string())?;
+  let scheme = parsed.scheme().to_ascii_lowercase();
+  let host = parsed
+    .host_str()
+    .map(str::trim)
+    .filter(|h| !h.is_empty())
+    .ok_or_else(|| "The WebDAV server URL is missing a domain or host".to_string())?
+    .to_string();
+  let allow_http = scheme == "http" && is_local_or_private_host(&host);
+  if scheme != "https" && !allow_http {
+    return Err("Public WebDAV servers must use HTTPS".to_string());
+  }
+  if !parsed.username().is_empty() || parsed.password().is_some() {
+    return Err("Enter your WebDAV username and password in the dedicated fields below, not in the URL".to_string());
+  }
+  if parsed.query().is_some() || parsed.fragment().is_some() {
+    return Err("The WebDAV URL must not contain query parameters or a fragment".to_string());
+  }
+
+  let raw_file = raw_filename.unwrap_or("").trim();
+  let mut clean_filename = if raw_file.is_empty() {
+    "maam-sync.maam".to_string()
+  } else {
+    raw_file.trim_matches('/').to_string()
+  };
+  let parts: Vec<&str> = clean_filename.split('/').collect();
+  if parts.is_empty() || parts.iter().any(|p| p.is_empty() || *p == "." || *p == "..") {
+    return Err("Invalid WebDAV sync filename".to_string());
+  }
+  clean_filename = parts.join("/");
+
+  let path_str = parsed.path().trim_end_matches('/').to_string();
+  if path_str.to_ascii_lowercase().ends_with(".maam")
+    && (raw_file.is_empty() || raw_file.eq_ignore_ascii_case("maam-sync.maam"))
+  {
+    if let Some((parent, leaf)) = path_str.rsplit_once('/') {
+      parsed.set_path(&format!("{}/", parent));
+      clean_filename = leaf.to_string();
+    }
+  } else {
+    let dir_path = if path_str.is_empty() {
+      "/".to_string()
+    } else {
+      format!("{path_str}/")
+    };
+    parsed.set_path(&dir_path);
+  }
+
+  let base_dir_url = parsed.as_str().to_string();
+  let full_url = parsed
+    .join(&clean_filename)
+    .map_err(|_| "Failed to construct the WebDAV file URL".to_string())?
+    .to_string();
+  Ok((base_dir_url, clean_filename, full_url))
+}
+
+fn build_webdav_headers(
+  username: &str,
+  password: &str,
+  content_type: Option<&str>,
+) -> HashMap<String, String> {
+  let mut headers = HashMap::new();
+  if !username.trim().is_empty() || !password.is_empty() {
+    let creds = format!("{}:{}", username.trim(), password);
+    headers.insert("Authorization".to_string(), format!("Basic {}", B64.encode(creds)));
+  }
+  if let Some(ct) = content_type {
+    headers.insert("Content-Type".to_string(), ct.to_string());
+  }
+  headers
+}
+
+async fn webdav_http_request(
+  app: &tauri::AppHandle,
+  method: &str,
+  url: &str,
+  headers: HashMap<String, String>,
+  body: Option<String>,
+) -> Result<(u16, String), String> {
+  #[cfg(desktop)]
+  {
+    let _ = app;
+    let client = reqwest::Client::builder()
+      .user_agent("MultiAgentAccountManager/0.2")
+      .redirect(reqwest::redirect::Policy::none())
+      .connect_timeout(Duration::from_secs(15))
+      .timeout(Duration::from_secs(30))
+      .build()
+      .map_err(|e| format!("Failed to initialize WebDAV request: {e}"))?;
+    let http_method = reqwest::Method::from_bytes(method.as_bytes())
+      .map_err(|_| "Unsupported HTTP method".to_string())?;
+    let mut req = client.request(http_method, url);
+    for (k, v) in headers {
+      req = req.header(&k, v);
+    }
+    if let Some(payload) = body {
+      req = req.body(payload);
+    }
+    let resp = req
+      .send()
+      .await
+      .map_err(|e| format!("Failed to connect to the WebDAV server: {e}"))?;
+    let status = resp.status().as_u16();
+    let text = resp
+      .text()
+      .await
+      .map_err(|e| format!("Failed to read the WebDAV response: {e}"))?;
+    Ok((status, text))
+  }
+  #[cfg(mobile)]
+  {
+    let resp = crate::platform::mobile::http_request(app, method, url, headers, body).await?;
+    Ok((resp.status, resp.body))
+  }
+}
+
+pub async fn test_webdav_connection(
+  app: &tauri::AppHandle,
+  raw_url: &str,
+  username: &str,
+  password: &str,
+  raw_filename: Option<&str>,
+) -> Result<WebDavTestResult, String> {
+  let (base_dir_url, _, full_url) = normalize_webdav_target(raw_url, raw_filename)?;
+  let headers = build_webdav_headers(username, password, None);
+  #[cfg(not(target_os = "android"))]
+  let status = {
+    let mut propfind_headers = headers.clone();
+    propfind_headers.insert("Depth".to_string(), "0".to_string());
+    let (st, _) =
+      webdav_http_request(app, "PROPFIND", &base_dir_url, propfind_headers, None).await?;
+    if st == 405 || st == 501 {
+      let (opt_st, _) =
+        webdav_http_request(app, "OPTIONS", &base_dir_url, headers.clone(), None).await?;
+      if opt_st == 405 {
+        webdav_http_request(app, "HEAD", &base_dir_url, headers.clone(), None).await?.0
+      } else {
+        opt_st
+      }
+    } else {
+      st
+    }
+  };
+  #[cfg(target_os = "android")]
+  let status = {
+    let (opt_st, _) =
+      webdav_http_request(app, "OPTIONS", &base_dir_url, headers.clone(), None).await?;
+    if opt_st == 405 {
+      webdav_http_request(app, "HEAD", &base_dir_url, headers.clone(), None).await?.0
+    } else {
+      opt_st
+    }
+  };
+  if status == 401 || status == 403 {
+    return Err("WebDAV authentication failed. Check your username or app password.".to_string());
+  }
+  if status == 404 {
+    return Err("WebDAV directory not found (HTTP 404). Make sure the path exists on your drive.".to_string());
+  }
+  if !(200..300).contains(&status) {
+    return Err(format!("WebDAV service error (HTTP {status})"));
+  }
+  let (head_status, _) = webdav_http_request(app, "HEAD", &full_url, headers, None).await?;
+  if head_status == 401 {
+    return Err("WebDAV authentication failed. Check your username or app password.".to_string());
+  }
+  if head_status == 403 {
+    return Err("No access to the WebDAV target directory (HTTP 403). If using Nutstore, specify a subdirectory such as /dav/maam/.".to_string());
+  }
+  let file_exists = (200..300).contains(&head_status);
+  let message = if file_exists {
+    "WebDAV connection successful. A remote sync backup was found.".to_string()
+  } else {
+    "WebDAV connection successful. No backup found yet; upload to create one.".to_string()
+  };
+  Ok(WebDavTestResult {
+    ok: true,
+    remote_url: full_url,
+    file_exists,
+    message,
+  })
+}
+
+pub async fn upload_webdav_bundle(
+  app: &tauri::AppHandle,
+  raw_url: &str,
+  username: &str,
+  password: &str,
+  raw_filename: Option<&str>,
+  encrypted_json: String,
+) -> Result<String, String> {
+  let (base_dir_url, clean_filename, full_url) = normalize_webdav_target(raw_url, raw_filename)?;
+  let headers = build_webdav_headers(username, password, Some("application/json; charset=utf-8"));
+  #[cfg_attr(target_os = "android", allow(unused_mut))]
+  let (mut status, _) =
+    webdav_http_request(app, "PUT", &full_url, headers.clone(), Some(encrypted_json.clone())).await?;
+  #[cfg(not(target_os = "android"))]
+  if status == 409 || status == 404 {
+    let mkcol_headers = build_webdav_headers(username, password, None);
+    let _ = webdav_http_request(app, "MKCOL", &base_dir_url, mkcol_headers.clone(), None).await;
+    if let Some((sub_parent, _)) = clean_filename.rsplit_once('/') {
+      if let Ok(base_parsed) = Url::parse(&base_dir_url) {
+        if let Ok(sub_url) = base_parsed.join(&format!("{sub_parent}/")) {
+          let _ = webdav_http_request(app, "MKCOL", sub_url.as_str(), mkcol_headers, None).await;
+        }
+      }
+    }
+    (status, _) = webdav_http_request(app, "PUT", &full_url, headers, Some(encrypted_json)).await?;
+  }
+  #[cfg(target_os = "android")]
+  let _ = (base_dir_url, clean_filename);
+  match status {
+    200..=299 => Ok(full_url),
+    401 | 403 => Err("WebDAV authentication failed. Check your username or app password.".to_string()),
+    404 | 409 => Err(format!(
+      "The remote directory does not exist (HTTP {status}). Create it in your WebDAV drive first."
+    )),
+    _ => Err(format!("WebDAV upload failed (HTTP {status})")),
+  }
+}
+
+pub async fn download_webdav_bundle(
+  app: &tauri::AppHandle,
+  raw_url: &str,
+  username: &str,
+  password: &str,
+  raw_filename: Option<&str>,
+) -> Result<String, String> {
+  let (_, _, full_url) = normalize_webdav_target(raw_url, raw_filename)?;
+  let headers = build_webdav_headers(username, password, None);
+  let (status, body) = webdav_http_request(app, "GET", &full_url, headers, None).await?;
+  match status {
+    200..=299 => {
+      let trimmed = body.trim().to_string();
+      if trimmed.is_empty() {
+        return Err("The remote WebDAV backup file is empty".to_string());
+      }
+      if trimmed.len() > MAX_SYNC_BODY_BYTES {
+        return Err("The remote WebDAV backup file exceeds the size limit".to_string());
+      }
+      Ok(trimmed)
+    }
+    401 | 403 => Err("WebDAV authentication failed. Check your username or app password.".to_string()),
+    404 => Err("No remote backup found. On the source device, first select \"Encrypt and upload to WebDAV\".".to_string()),
+    _ => Err(format!("WebDAV download failed (HTTP {status})")),
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1029,7 +1318,7 @@ mod tests {
 
     let encrypted = encrypt_sync_bundle(&payload, "pass1234").expect("encrypt ok");
     let err = decrypt_sync_bundle(&encrypted, "wrong999").unwrap_err();
-    assert!(err.contains("口令错误"));
+    assert!(err.contains("Incorrect sync passphrase"));
     let dec = decrypt_sync_bundle(&encrypted, "pass1234").expect("decrypt ok");
     assert_eq!(dec.accounts.len(), 1);
     assert_eq!(dec.accounts[0].alias, "work@example.com");

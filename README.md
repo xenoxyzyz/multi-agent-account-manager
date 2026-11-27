@@ -20,6 +20,7 @@ A cross-platform (macOS / Windows / Android / iOS) AI assistant multi-account is
 - **End-to-end encrypted sync across four platforms**:
   - **Direct LAN transfer by QR code**: Automatically filters proxy TUN and virtual network adapters and identifies the physical LAN IP. Uses `AES-256-GCM` end-to-end encryption and closes automatically after 3 minutes or at most 3 pulls. iOS and Android can scan with the native camera to pull and merge in one step, without manual copying.
   - **Optional Cloudflare zero-knowledge encrypted relay (off by default)**: Enable manually when devices are on different networks or a proxy prevents direct LAN connections. The default relay is `https://sync.ldjx7.qzz.io`; you can also host your own [`relay-worker/`](relay-worker). A one-time random 256-bit key is generated locally for each transfer and included only in the QR code/sync string. No user data is collected; the server temporarily stores ciphertext and cannot decrypt it. Data is destroyed after 3 minutes or when pulled.
+  - **WebDAV end-to-end encrypted cloud sync**: Works with standard WebDAV services such as Nutstore, Nextcloud, AList / OpenList, and NAS. Public servers must use HTTPS; HTTP is allowed only on a private local network. Data is encrypted locally with `AES-256-GCM`; the encryption passphrase is never saved or uploaded. Supports connection testing and incremental merging.
   - **`.maam` encrypted backup files**: Export and import account settings, proxies, time zones, group chats, and isolated-container Cookie login sessions. Import uses additive merging and preserves existing local data.
 - **Cookie login import and email identification (all platforms)**:
   - In the **Add Account** or **Account Settings** dialog, paste a **JSON array**, Netscape `cookies.txt`, or an HTTP `Cookie:` request header to import into the account's isolated container (macOS / Windows / Android / iOS supported).
@@ -63,7 +64,10 @@ A cross-platform (macOS / Windows / Android / iOS) AI assistant multi-account is
    - When devices are on different networks or a proxy prevents a direct LAN connection, manually select **Enable Website / Cloudflare Encrypted Relay** on the sender (the built-in relay is `https://sync.ldjx7.qzz.io`; you can also enter your own Worker URL).
    - Each sync generates a one-time random 256-bit key locally for `AES-256-GCM` end-to-end encryption. The key is included only in the QR code/sync string `#` fragment and is never uploaded to the server. The relay collects no user data and cannot decrypt the ciphertext; it destroys the data when the 3-minute validity period expires or the pull limit is reached.
    - To host your own relay, run `npx wrangler deploy` in the `relay-worker/` directory to deploy a Cloudflare Workers + Durable Objects instance.
-3. **`.maam` encrypted backup files**:
+3. **WebDAV cloud sync**:
+   - Open the **WebDAV Cloud Sync** tab and enter the server URL, username, and app password. For Nutstore, use a dedicated folder such as `https://dav.jianguoyun.com/dav/maam/`. Select **Test connection** to check the directory and permissions.
+   - Enter an end-to-end encryption passphrase of at least 4 characters; use the same passphrase on both devices. Choose **Encrypt and upload to WebDAV** to back up encrypted data, or **Pull from WebDAV and merge** on the receiving device. The passphrase is not stored persistently or uploaded.
+4. **`.maam` encrypted backup files**:
    - Switch to the **Encrypted Backup File** tab and set a passphrase to export/import an encrypted `.maam` package. Merge adds accounts, group chats, and external Agents without deleting existing data on the receiving device.
 
 ### 4. Keep-alive and polling settings for shared proxies (desktop)

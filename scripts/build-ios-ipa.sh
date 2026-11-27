@@ -72,6 +72,12 @@ if "        NSCameraUsageDescription:" not in text:
         text,
         count=1,
     )
+if "        NSAppTransportSecurity:" not in text:
+    text = text.replace(
+        "        LSRequiresIPhoneOS: true\n",
+        "        LSRequiresIPhoneOS: true\n        NSAppTransportSecurity:\n          NSAllowsLocalNetworking: true\n",
+        1,
+    )
 
 text = text.replace("      - path: LaunchScreen.storyboard\n", "")
 text = text.replace("        UILaunchStoryboardName: LaunchScreen\n", "        UILaunchScreen: {}\n")
