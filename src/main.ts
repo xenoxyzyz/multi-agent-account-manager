@@ -113,6 +113,9 @@ type ModalMode =
   | {
       kind: "sync";
       tab: "lan" | "webdav" | "file";
+      includeProxy: boolean;
+      selectedAccountKeys: string[];
+      accountPickerExpanded: boolean;
       relayEnabled: boolean;
       relayUrlDraft: string;
       lanSharePassDraft: string;
@@ -1382,6 +1385,50 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const isRelayActive = shareInfo?.mode === "relay";
     const exportRes = modal.fileExportResult;
     const summary = modal.importSummary;
+    const selectedKeySet = new Set(modal.selectedAccountKeys.map((k) => k.toLowerCase()));
+    const totalSyncAccounts = state.accounts.length;
+    const selectedSyncAccounts = state.accounts.filter((a) =>
+      selectedKeySet.has(`${a.providerId}:${a.uuid}`.toLowerCase())
+    ).length;
+    const syncAccountPickerHtml =
+      totalSyncAccounts > 0
+        ? `
+          <div class="sync-account-picker">
+            <div class="sync-account-picker-head">
+              <span id="sync-account-picker-count">Accounts to sync/export: ${selectedSyncAccounts === totalSyncAccounts ? `All ${totalSyncAccounts}` : `${selectedSyncAccounts} of ${totalSyncAccounts} selected`}</span>
+              <button id="sync-account-picker-toggle" class="mini-btn" type="button" ${busyAny ? "disabled" : ""}>${modal.accountPickerExpanded ? "Collapse" : "Choose accounts"}</button>
+            </div>
+            ${
+              modal.accountPickerExpanded
+                ? `
+              <div class="sync-account-picker-actions">
+                <button id="sync-account-select-all" class="mini-btn" type="button" ${busyAny ? "disabled" : ""}>Select all</button>
+                <button id="sync-account-select-none" class="mini-btn" type="button" ${busyAny ? "disabled" : ""}>Clear selection</button>
+              </div>
+              <div class="sync-account-picker-list">
+                ${state.accounts
+                  .map((acc) => {
+                    const key = `${acc.providerId}:${acc.uuid}`;
+                    const checked = selectedKeySet.has(key.toLowerCase());
+                    const providerLabel = acc.providerId === "muse" ? "Muse" : acc.providerId === "hark" ? "Hark" : acc.providerId;
+                    const authLabel = acc.authState === "authenticated" ? "Signed in" : "Not signed in";
+                    return `
+                      <label class="sync-account-pick-item">
+                        <input class="sync-account-pick-cb" type="checkbox" data-account-key="${escapeHtml(key)}" ${checked ? "checked" : ""} ${busyAny ? "disabled" : ""} />
+                        <span class="sync-account-pick-tag">${escapeHtml(providerLabel)}</span>
+                        <span class="sync-account-pick-name">${escapeHtml(acc.alias)}</span>
+                        <span class="sync-account-pick-auth ${acc.authState === "authenticated" ? "ok" : ""}">${authLabel}</span>
+                      </label>
+                    `;
+                  })
+                  .join("")}
+              </div>
+            `
+                : ""
+            }
+          </div>
+        `
+        : "";
     const tabBody =
       modal.tab === "lan"
         ? `
@@ -1464,7 +1511,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </div>
           <div class="sync-section">
             <div class="sync-section-title">End-to-end encrypted upload and incremental download</div>
-            <div class="sync-privacy-note">Accounts, proxies, time zones, group chats, and Cookies are encrypted locally with AES-256-GCM before upload. WebDAV stores ciphertext only; the encryption passphrase is never saved or uploaded. Downloads merge incrementally and do not delete accounts already on this device.</div>
+            <div class="sync-privacy-note">Accounts, time zones, group chats, and Cookies (plus proxy settings if enabled above) are encrypted locally with AES-256-GCM before upload. WebDAV stores ciphertext only; the passphrase is never saved or uploaded. Downloads merge incrementally and do not delete accounts already on this device.</div>
             <input id="sync-webdav-sync-pass" class="modal-input" type="password" maxlength="128" placeholder="Set or enter an end-to-end passphrase (at least 4 characters; use the same on both devices)" value="${escapeHtml(modal.webdavSyncPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
             <div class="sync-ops-row">
               <button id="sync-webdav-push-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavPushBusy ? "Encrypting and uploading…" : "Encrypt and upload to WebDAV"}</button>
@@ -1475,7 +1522,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           : `
           <div class="sync-section">
             <div class="sync-section-title">Export encrypted backup (.maam)</div>
-            <div class="modal-hint">AES-256-GCM end-to-end encryption includes all accounts, proxies, time zones, group chats, and Cookie-based sign-in sessions.</div>
+            <div class="modal-hint">AES-256-GCM end-to-end encryption includes all accounts, time zones, group chats, and Cookie-based sign-in sessions (plus proxy settings if enabled above).</div>
             <div class="sync-inline-row">
               <input id="sync-file-export-pass" class="modal-input" type="password" maxlength="128" placeholder="Set an encryption passphrase (at least 4 characters)" value="${escapeHtml(modal.fileExportPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
               <button id="sync-file-export-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.fileExportBusy ? "Exporting…" : "Export backup"}</button>
@@ -1513,6 +1560,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <button id="sync-tab-webdav" class="sync-tab-btn ${modal.tab === "webdav" ? "active" : ""}" type="button" ${busyAny ? "disabled" : ""}>WebDAV cloud sync</button>
             <button id="sync-tab-file" class="sync-tab-btn ${modal.tab === "file" ? "active" : ""}" type="button" ${busyAny ? "disabled" : ""}>Encrypted backup file</button>
           </div>
+          <label class="sync-relay-toggle">
+            <input id="sync-include-proxy-toggle" type="checkbox" ${modal.includeProxy ? "checked" : ""} ${busyAny ? "disabled" : ""} />
+            <span>Include account proxy settings in sync/export (off by default; recommended off across devices)</span>
+          </label>
+          ${syncAccountPickerHtml}
           ${tabBody}
           ${
             summary
@@ -4024,6 +4076,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     await setModal({
       kind: "sync",
       tab: "lan",
+      includeProxy: false,
+      selectedAccountKeys: state.accounts.map((a) => `${a.providerId}:${a.uuid}`),
+      accountPickerExpanded: false,
       relayEnabled: false,
       relayUrlDraft: savedRelay || snapshot?.officialRelayUrl || "",
       lanSharePassDraft: "",
@@ -4042,6 +4097,59 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       fileImportPassDraft: "",
       importSummary: null,
     });
+  });
+
+  document.querySelector("#sync-account-picker-toggle")?.addEventListener("click", () => {
+    if (modal.kind !== "sync") return;
+    modal.accountPickerExpanded = !modal.accountPickerExpanded;
+    render();
+  });
+
+  document.querySelector("#sync-account-select-all")?.addEventListener("click", () => {
+    if (modal.kind !== "sync") return;
+    modal.selectedAccountKeys = state.accounts.map((a) => `${a.providerId}:${a.uuid}`);
+    modal.error = undefined;
+    render();
+  });
+
+  document.querySelector("#sync-account-select-none")?.addEventListener("click", () => {
+    if (modal.kind !== "sync") return;
+    modal.selectedAccountKeys = [];
+    modal.error = undefined;
+    render();
+  });
+
+  document.querySelectorAll<HTMLInputElement>(".sync-account-pick-cb").forEach((cb) => {
+    cb.addEventListener("change", (ev) => {
+      if (modal.kind !== "sync") return;
+      const el = ev.currentTarget as HTMLInputElement;
+      const key = (el.dataset.accountKey || "").trim();
+      if (!key) return;
+      const lower = key.toLowerCase();
+      const next = modal.selectedAccountKeys.filter((k) => k.toLowerCase() !== lower);
+      if (el.checked) {
+        next.push(key);
+      }
+      modal.selectedAccountKeys = next;
+      modal.error = undefined;
+      const countEl = document.querySelector("#sync-account-picker-count");
+      if (countEl) {
+        const set = new Set(next.map((k) => k.toLowerCase()));
+        const total = state.accounts.length;
+        const selected = state.accounts.filter((a) =>
+          set.has(`${a.providerId}:${a.uuid}`.toLowerCase())
+        ).length;
+        countEl.textContent =
+          selected === total ? `Accounts to sync/export: All ${total}` : `Accounts to sync/export: ${selected} of ${total} selected`;
+      }
+    });
+  });
+
+  document.querySelector<HTMLInputElement>("#sync-include-proxy-toggle")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "sync") return;
+    modal.includeProxy = Boolean((ev.currentTarget as HTMLInputElement).checked);
+    modal.error = undefined;
+    modal.copyHint = undefined;
   });
 
   document.querySelector<HTMLInputElement>("#sync-relay-toggle")?.addEventListener("change", (ev) => {
@@ -4156,6 +4264,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#sync-webdav-push-btn")?.addEventListener("click", async () => {
     const cur = modal;
     if (cur.kind !== "sync" || cur.webdavPushBusy || cur.webdavPullBusy) return;
+    if ((snapshot?.accounts.length ?? 0) > 0 && cur.selectedAccountKeys.length === 0) {
+      cur.error = "Select at least one account to sync.";
+      render();
+      return;
+    }
     cur.webdavPushBusy = true;
     cur.error = undefined;
     cur.webdavHint = undefined;
@@ -4168,6 +4281,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         password: cur.webdavPassDraft,
         filename: cur.webdavFilenameDraft.trim() || null,
         passphrase: cur.webdavSyncPassDraft,
+        includeProxy: cur.includeProxy,
+        accountKeys: cur.selectedAccountKeys,
       });
       if (modal === cur) {
         const kb = Math.max(1, Math.round(res.sizeBytes / 1024));
@@ -4198,6 +4313,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         password: cur.webdavPassDraft,
         filename: cur.webdavFilenameDraft.trim() || null,
         passphrase: cur.webdavSyncPassDraft,
+        includeProxy: cur.includeProxy,
       });
       snapshot = res.snapshot;
       syncViewModeFromSnapshot(snapshot);
@@ -4289,6 +4405,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#sync-lan-start-btn")?.addEventListener("click", async () => {
     const cur = modal;
     if (cur.kind !== "sync" || cur.lanShareBusy) return;
+    if ((snapshot?.accounts.length ?? 0) > 0 && cur.selectedAccountKeys.length === 0) {
+      cur.error = "Select at least one account to sync.";
+      render();
+      return;
+    }
     cur.lanShareBusy = true;
     cur.error = undefined;
     cur.copyHint = undefined;
@@ -4297,9 +4418,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const info = cur.relayEnabled
         ? await invoke<LanSyncShareInfo>("start_relay_sync_share", {
             relayUrl: cur.relayUrlDraft.trim() || null,
+            includeProxy: cur.includeProxy,
+            accountKeys: cur.selectedAccountKeys,
           })
         : await invoke<LanSyncShareInfo>("start_lan_sync_share", {
             passphrase: cur.lanSharePassDraft.trim() || null,
+            includeProxy: cur.includeProxy,
+            accountKeys: cur.selectedAccountKeys,
           });
       if (modal === cur) {
         cur.lanShareInfo = info;
@@ -4380,6 +4505,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const res = await invoke<ImportSyncBundleResponse>("pull_lan_sync_share", {
         address: parsedAddr,
         passphrase: parsedPass,
+        includeProxy: cur.includeProxy,
       });
       snapshot = res.snapshot;
       syncViewModeFromSnapshot(snapshot);
@@ -4408,6 +4534,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const res = await invoke<ImportSyncBundleResponse>("pull_lan_sync_share", {
         address: cur.lanPullAddrDraft.trim(),
         passphrase: cur.lanPullPassDraft.trim(),
+        includeProxy: cur.includeProxy,
       });
       snapshot = res.snapshot;
       syncViewModeFromSnapshot(snapshot);
@@ -4427,6 +4554,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#sync-file-export-btn")?.addEventListener("click", async () => {
     const cur = modal;
     if (cur.kind !== "sync" || cur.fileExportBusy) return;
+    if ((snapshot?.accounts.length ?? 0) > 0 && cur.selectedAccountKeys.length === 0) {
+      cur.error = "Select at least one account to sync.";
+      render();
+      return;
+    }
     cur.fileExportBusy = true;
     cur.error = undefined;
     cur.copyHint = undefined;
@@ -4434,6 +4566,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     try {
       const res = await invoke<ExportSyncBundleResponse>("export_sync_bundle", {
         passphrase: cur.fileExportPassDraft,
+        includeProxy: cur.includeProxy,
+        accountKeys: cur.selectedAccountKeys,
       });
       if (modal === cur) {
         cur.fileExportResult = res;
@@ -4492,6 +4626,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const res = await invoke<ImportSyncBundleResponse>("import_sync_bundle", {
         bundleJson: cur.fileImportJsonDraft,
         passphrase: cur.fileImportPassDraft,
+        includeProxy: cur.includeProxy,
       });
       snapshot = res.snapshot;
       syncViewModeFromSnapshot(snapshot);

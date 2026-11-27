@@ -76,6 +76,54 @@ A cross-platform (macOS / Windows / Android / iOS) AI assistant multi-account is
 2. When multiple Muse accounts share a proxy or use the system default proxy, leaving the option on helps prevent IP rate limits from concurrent requests. If each account has its own dedicated proxy, turn off isolation to keep all accounts warmed in the background.
 3. On iOS / Android, only the current account session is open at a time and closes when you return. There is no background keep-alive or scheduled polling, so no extra configuration is needed.
 
+### 5. Configure a separate proxy for each account (Windows Clash Verge example)
+
+1. **Add a global extension script**: Open **Clash Verge**, select **Subscriptions** in the left sidebar, find **Global Extension Script**, right-click it, choose **Edit file**, and add the following script:
+
+   <p align="center">
+     <img src="docs/screenshots/clash-verge-script.jpg" alt="Right-click to edit the Clash Verge global extension script" width="76%" />
+   </p>
+
+   ```js
+   function main(config) {
+     const count = 5;          // Change the number of account proxies as needed
+     const startPort = 17891;  // Change the starting port as needed
+     const allNames = (config.proxies || []).map(p => p.name);
+
+     const accGroups = [];
+     const accListeners = [];
+     for (let i = 1; i <= count; i++) {
+       const name = `Account ${i} Egress`;
+       accGroups.push({ name, type: "select", proxies: [...allNames] });
+       accListeners.push({
+         name: `account${i}`,
+         type: "http",
+         port: startPort + i - 1,
+         listen: "127.0.0.1",
+         proxy: name,
+       });
+     }
+
+     config["proxy-groups"] = [...accGroups, ...(config["proxy-groups"] || [])];
+     config.listeners = [...(config.listeners || []), ...accListeners];
+     return config;
+   }
+   ```
+
+2. **Choose a node for each proxy group**: After saving and enabling the script, the **Proxies** page in Clash Verge will show groups such as `Account 1 Egress` and `Account 2 Egress`. Select a different proxy node for each group.
+
+   <p align="center">
+     <img src="docs/screenshots/clash-verge-groups.jpg" alt="Choose different proxy nodes for each account group in Clash Verge" width="76%" />
+   </p>
+3. **Bind and test the ports in the app**: Open **Account Settings** for the relevant account and enter the corresponding local proxy address under **HTTP CONNECT Proxy** (for example, `http://127.0.0.1:17891` to `http://127.0.0.1:17895`; each port maps to one egress node). Select **Test connection** and confirm it succeeds. You can also configure a **Custom time zone** below if needed.
+
+> **Platform note**: Android does not currently support per-account proxies because of system limitations. On macOS / iOS, Shadowrocket cannot route traffic by port; use a Clash-style client that supports multiple `listeners` instead. The configuration approach is similar.
+
+<p align="center">
+  <img src="docs/screenshots/proxy-muse1.jpg" alt="Configure a dedicated proxy for Muse account 1" width="240" />
+  <img src="docs/screenshots/proxy-muse2.jpg" alt="Configure a dedicated proxy for Muse account 2" width="240" />
+  <img src="docs/screenshots/proxy-muse3.jpg" alt="Configure a dedicated proxy for Muse account 3" width="240" />
+</p>
 ---
 
 ## Screenshots
