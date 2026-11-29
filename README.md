@@ -115,7 +115,7 @@ A cross-platform (macOS / Windows / Android / iOS) AI assistant multi-account is
    <p align="center">
      <img src="docs/screenshots/clash-verge-groups.jpg" alt="Choose different proxy nodes for each account group in Clash Verge" width="76%" />
    </p>
-3. **Bind and test the ports in the app**: Open **Account Settings** for the relevant account and enter the corresponding local proxy address under **HTTP CONNECT Proxy** (for example, `http://127.0.0.1:17891` to `http://127.0.0.1:17895`; each port maps to one egress node). Select **Test connection** and confirm it succeeds. You can also configure a **Custom time zone** below if needed.
+3. **Bind and test the ports in the app**: Open **Account Settings** for the relevant account and enter the corresponding local proxy address under **HTTP CONNECT Proxy** (for example, `http://127.0.0.1:17891` to `http://127.0.0.1:17895`; each port maps to one egress node). Select **Test connection** and confirm it succeeds. You can also set a **Custom time zone** below, or choose a Canadian regional preset such as Vancouver, Toronto, or St. John’s.
 
 > **Platform note**: Android does not currently support per-account proxies because of system limitations. On macOS / iOS, Shadowrocket cannot route traffic by port; use a Clash-style client that supports multiple `listeners` instead. The configuration approach is similar.
 

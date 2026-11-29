@@ -54,6 +54,16 @@ const TIMEZONE_PRESETS: Array<{ label: string; value: string }> = [
   { label: "Shanghai", value: "Asia/Shanghai" },
   { label: "UTC", value: "UTC" },
 ];
+const CANADA_TIMEZONE_PRESETS: Array<{ label: string; value: string }> = [
+  { label: "Vancouver (Pacific)", value: "America/Vancouver" },
+  { label: "Edmonton (Mountain)", value: "America/Edmonton" },
+  { label: "Regina (Saskatchewan; no DST)", value: "America/Regina" },
+  { label: "Winnipeg (Central)", value: "America/Winnipeg" },
+  { label: "Toronto (Eastern)", value: "America/Toronto" },
+  { label: "Halifax (Atlantic)", value: "America/Halifax" },
+  { label: "St. John's (Newfoundland)", value: "America/St_Johns" },
+  { label: "Whitehorse (Yukon; no DST)", value: "America/Whitehorse" },
+];
 
 type ModalMode =
   | { kind: "none" }
@@ -1696,6 +1706,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <input id="modal-timezone-input" class="modal-input" maxlength="64" placeholder="IANA time zone (e.g. America/New_York, Asia/Tokyo)" value="${escapeHtml(modal.timezoneDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
           <div class="preset-chips">
             ${TIMEZONE_PRESETS.map(
+              (p) =>
+                `<button class="preset-chip" data-timezone-preset="${escapeHtml(p.value)}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(p.label)}</button>`
+            ).join("")}
+          </div>
+          <div class="modal-desc">Canada time zones</div>
+          <div class="preset-chips">
+            ${CANADA_TIMEZONE_PRESETS.map(
               (p) =>
                 `<button class="preset-chip" data-timezone-preset="${escapeHtml(p.value)}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(p.label)}</button>`
             ).join("")}
