@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Intent
 import android.content.MutableContextWrapper
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -47,6 +48,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -54,6 +56,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.webkit.WebSettingsCompat
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
@@ -933,13 +936,18 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        delegate.localNightMode = when (AccountSessionCoordinator.currentActiveSpec()?.themeMode) {
+            "dark" -> AppCompatDelegate.MODE_NIGHT_YES
+            "light" -> AppCompatDelegate.MODE_NIGHT_NO
+            else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+        }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         AccountSessionCoordinator.attachActivity(this)
         buildNativeHierarchy()
         WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = true
-            isAppearanceLightNavigationBars = true
+            isAppearanceLightStatusBars = !isDarkTheme()
+            isAppearanceLightNavigationBars = !isDarkTheme()
         }
 
         onBackPressedDispatcher.addCallback(
@@ -1008,9 +1016,15 @@ class AccountWebActivity : AppCompatActivity() {
         ).toInt()
     }
 
+    private fun isDarkTheme(): Boolean {
+        return (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+    }
+
     private fun buildNativeHierarchy() {
+        val dark = isDarkTheme()
         val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#F7F7F7"))
+            setBackgroundColor(if (dark) Color.parseColor("#10141D") else Color.parseColor("#F7F7F7"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1028,7 +1042,7 @@ class AccountWebActivity : AppCompatActivity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#EDEDED"))
+            setBackgroundColor(if (dark) Color.parseColor("#171E2B") else Color.parseColor("#EDEDED"))
             setPadding(dp(10), dp(6), dp(12), dp(6))
             minimumHeight = dp(52)
             layoutParams = LinearLayout.LayoutParams(
@@ -1052,7 +1066,7 @@ class AccountWebActivity : AppCompatActivity() {
 
         headerTitleView = TextView(this).apply {
             text = "Verifying session…"
-            setTextColor(Color.parseColor("#191919"))
+            setTextColor(if (dark) Color.parseColor("#F3F4F6") else Color.parseColor("#191919"))
             textSize = 15f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -1115,7 +1129,7 @@ class AccountWebActivity : AppCompatActivity() {
         popupOverlayRoot = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(if (dark) Color.parseColor("#10141D") else Color.WHITE)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1125,7 +1139,7 @@ class AccountWebActivity : AppCompatActivity() {
         val popupHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#F2F5FA"))
+            setBackgroundColor(if (dark) Color.parseColor("#171E2B") else Color.parseColor("#F2F5FA"))
             setPadding(dp(12), dp(6), dp(10), dp(6))
             minimumHeight = dp(48)
             layoutParams = LinearLayout.LayoutParams(
@@ -1136,7 +1150,7 @@ class AccountWebActivity : AppCompatActivity() {
 
         popupDomainLabel = TextView(this).apply {
             text = ""
-            setTextColor(Color.parseColor("#111827"))
+            setTextColor(if (dark) Color.parseColor("#F3F4F6") else Color.parseColor("#111827"))
             textSize = 13f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -1177,9 +1191,9 @@ class AccountWebActivity : AppCompatActivity() {
             setPadding(dp(12), dp(8), dp(8), dp(8))
             elevation = dp(6).toFloat()
             background = GradientDrawable().apply {
-                setColor(Color.WHITE)
+                setColor(if (dark) Color.parseColor("#202938") else Color.WHITE)
                 cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.parseColor("#CBD5E1"))
+                setStroke(dp(1), if (dark) Color.parseColor("#3A465A") else Color.parseColor("#CBD5E1"))
             }
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1192,7 +1206,7 @@ class AccountWebActivity : AppCompatActivity() {
 
         downloadBannerText = TextView(this).apply {
             text = ""
-            setTextColor(Color.parseColor("#111827"))
+            setTextColor(if (dark) Color.parseColor("#F3F4F6") else Color.parseColor("#111827"))
             textSize = 12.5f
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
@@ -1871,6 +1885,17 @@ class AccountWebActivity : AppCompatActivity() {
                 }
             }
         }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, true)
+        } else if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+            WebSettingsCompat.setForceDark(wv.settings, WebSettingsCompat.FORCE_DARK_AUTO)
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) {
+                WebSettingsCompat.setForceDarkStrategy(
+                    wv.settings,
+                    WebSettingsCompat.DARK_STRATEGY_PREFER_WEB_THEME_OVER_USER_AGENT_DARKENING,
+                )
+            }
+        }
         wv.addJavascriptInterface(blobBridge, ANDROID_DOWNLOAD_BRIDGE_NAME)
         wv.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             handleDownloadRequest(wv, spec, url, userAgent, contentDisposition, mimeType, isPopup)
@@ -2474,7 +2499,7 @@ class AccountWebActivity : AppCompatActivity() {
         cancelDownloadBannerTimer()
         downloadBannerText.text = text
         downloadBannerText.setTextColor(
-            Color.parseColor(if (isError) "#B91C1C" else "#111827")
+            Color.parseColor(if (isError) "#B91C1C" else if (isDarkTheme()) "#F3F4F6" else "#111827")
         )
         downloadOpenBtn.visibility = if (canOpen) View.VISIBLE else View.GONE
         downloadDirBtn.visibility = if (showDir) View.VISIBLE else View.GONE

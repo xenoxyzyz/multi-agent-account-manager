@@ -4365,7 +4365,7 @@ impl SessionManager {
 
     let had_startup_candidate = candidate.is_some();
     if let Some(key) = candidate {
-      let _ = self.switch_account_internal(app, key, true).await;
+      let _ = self.switch_account_internal(app, key, true, None).await;
     } else {
       let snap = self.get_snapshot().await;
       self.emit_snapshot(app, &snap);
@@ -4891,7 +4891,7 @@ impl SessionManager {
 
     #[cfg(desktop)]
     if let Some(restore_key) = warm_restore {
-      return self.switch_account_internal(app, restore_key, false).await;
+      return self.switch_account_internal(app, restore_key, false, None).await;
     }
 
     #[cfg(not(desktop))]
@@ -5041,7 +5041,7 @@ impl SessionManager {
       #[cfg(not(desktop))]
       let _ = win_cold_summary;
 
-      let _ = self.switch_account_internal(app, created_key, false).await?;
+      let _ = self.switch_account_internal(app, created_key, false, None).await?;
       let snap = {
         let mut locked = self.inner.lock().await;
         locked.notice = Some("Added an account using cookies".to_string());
@@ -5051,7 +5051,7 @@ impl SessionManager {
       return Ok(snap);
     }
 
-    self.switch_account_internal(app, created_key, false).await
+    self.switch_account_internal(app, created_key, false, None).await
   }
 
   pub async fn test_account_proxy(
@@ -5178,7 +5178,7 @@ impl SessionManager {
         #[cfg(target_os = "android")]
         let _ = crate::platform::mobile::discard_cached_page(app, &uuid).await;
         return self
-          .open_mobile_session(app, account, next_seq, view_instance_id, true)
+          .open_mobile_session(app, account, next_seq, view_instance_id, true, None)
           .await;
       }
       drop(locked);
@@ -6040,7 +6040,7 @@ impl SessionManager {
           Self::snapshot_from_locked(&locked)
         };
         if was_active {
-          return self.switch_account_internal(app, key, false).await;
+          return self.switch_account_internal(app, key, false, None).await;
         }
         Ok(snap)
       }
@@ -7082,7 +7082,21 @@ impl SessionManager {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Invalid service identifier".to_string())?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "Invalid account UUID".to_string())?;
     let key = AccountKey { provider_id, uuid };
-    self.switch_account_internal(app, key, false).await
+    self.switch_account_internal(app, key, false, None).await
+  }
+
+  pub async fn switch_account_with_theme(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_provider: &str,
+    raw_uuid: &str,
+    theme_mode: Option<String>,
+  ) -> Result<ManagerSnapshot, String> {
+    let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Invalid service identifier".to_string())?;
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "Invalid account UUID".to_string())?;
+    let theme_mode = theme_mode.filter(|mode| matches!(mode.as_str(), "system" | "light" | "dark"));
+    let key = AccountKey { provider_id, uuid };
+    self.switch_account_internal(app, key, false, theme_mode).await
   }
 
   pub async fn switch_account_by_index(
@@ -7287,6 +7301,7 @@ impl SessionManager {
     app: &AppHandle,
     key: AccountKey,
     is_cold_start: bool,
+    _theme_mode: Option<String>,
   ) -> Result<ManagerSnapshot, String> {
     {
       let locked = self.inner.lock().await;
@@ -7589,7 +7604,7 @@ impl SessionManager {
       };
 
       self
-        .open_mobile_session(app, account_record, next_seq, view_instance_id, is_cold_start)
+        .open_mobile_session(app, account_record, next_seq, view_instance_id, is_cold_start, _theme_mode)
         .await
     }
   }
@@ -8855,6 +8870,7 @@ impl SessionManager {
     expected_seq: u64,
     view_instance_id: u64,
     is_cold_start: bool,
+    theme_mode: Option<String>,
   ) -> Result<ManagerSnapshot, String> {
     let caps = match crate::platform::mobile::check_capabilities(app).await {
       Ok(c) => c,
@@ -8918,6 +8934,7 @@ impl SessionManager {
       proxy_url: account.proxy_url.clone(),
       timezone: account.timezone.clone(),
       timezone_init_script,
+      theme_mode,
       switch_seq: expected_seq,
       view_instance_id,
       is_cold_start,
@@ -9084,7 +9101,7 @@ impl SessionManager {
           locked.store.last_committed.clone()
         };
         if let Some(committed_key) = fallback {
-          let _ = self.switch_account_internal(app, committed_key, true).await;
+          let _ = self.switch_account_internal(app, committed_key, true, None).await;
         } else {
           let snap = self.get_snapshot().await;
           self.emit_snapshot(app, &snap);

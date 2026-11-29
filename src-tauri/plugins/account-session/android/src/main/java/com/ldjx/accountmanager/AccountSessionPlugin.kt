@@ -46,6 +46,7 @@ class OpenSessionArgs {
     var proxyUrl: String? = null
     var timezone: String? = null
     var timezoneInitScript: String? = null
+    var themeMode: String? = null
     var switchSeq: Long = 0L
     var viewInstanceId: Long = 0L
     var isColdStart: Boolean = false
@@ -183,6 +184,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 allowedHosts = args.allowedHosts.toList(),
                 timezone = args.timezone,
                 timezoneInitScript = args.timezoneInitScript,
+                themeMode = args.themeMode,
                 switchSeq = args.switchSeq,
                 viewInstanceId = args.viewInstanceId,
                 isColdStart = args.isColdStart,

@@ -344,6 +344,122 @@ const copyingCookies = new Set<string>();
 let downloadToast: DownloadNoticeEvent | null = null;
 let downloadToastTimer: number | undefined;
 let draggingAccountUuid: string | null = null;
+type MobileAccountDragState = {
+  row: HTMLElement;
+  list: HTMLElement;
+  uuid: string;
+  touchId: number;
+  startX: number;
+  startY: number;
+  offsetY: number;
+  latestX: number;
+  latestY: number;
+  holdTimer: number;
+  frame: number;
+  active: boolean;
+  moved: boolean;
+  placeholder: HTMLDivElement | null;
+  targetRow: HTMLElement | null;
+  insertBefore: boolean;
+};
+let mobileAccountDragState: MobileAccountDragState | null = null;
+let suppressedMobileAccountClick: { uuid: string; until: number } | null = null;
+
+function clearMobileAccountDrag(drag: MobileAccountDragState): void {
+  window.clearTimeout(drag.holdTimer);
+  if (drag.frame) window.cancelAnimationFrame(drag.frame);
+  drag.targetRow?.classList.remove("drag-over-top", "drag-over-bottom");
+  drag.placeholder?.remove();
+  drag.row.classList.remove("dragging", "mobile-dragging");
+  drag.row.style.position = "";
+  drag.row.style.top = "";
+  drag.row.style.left = "";
+  drag.row.style.width = "";
+  drag.row.style.boxSizing = "";
+  drag.row.style.margin = "";
+  drag.row.style.zIndex = "";
+  drag.row.style.transition = "";
+  drag.row.style.transform = "";
+  if (mobileAccountDragState === drag) mobileAccountDragState = null;
+}
+
+function beginMobileAccountDrag(drag: MobileAccountDragState): void {
+  if (mobileAccountDragState !== drag || !drag.row.isConnected || !drag.list.isConnected) {
+    clearMobileAccountDrag(drag);
+    return;
+  }
+  const rect = drag.row.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0 || !drag.row.parentElement) {
+    clearMobileAccountDrag(drag);
+    return;
+  }
+  drag.offsetY = drag.startY - rect.top;
+  const placeholder = document.createElement("div");
+  placeholder.className = "account-row-placeholder";
+  placeholder.setAttribute("aria-hidden", "true");
+  placeholder.style.height = `${rect.height}px`;
+  placeholder.style.width = `${rect.width}px`;
+  drag.placeholder = placeholder;
+  drag.row.parentElement.insertBefore(placeholder, drag.row);
+  drag.row.classList.add("dragging", "mobile-dragging");
+  drag.row.style.position = "fixed";
+  drag.row.style.top = `${rect.top}px`;
+  drag.row.style.left = `${rect.left}px`;
+  drag.row.style.width = `${rect.width}px`;
+  drag.row.style.boxSizing = "border-box";
+  drag.row.style.margin = "0";
+  drag.row.style.zIndex = "50";
+  drag.row.style.transition = "none";
+  drag.row.style.transform = "translate3d(0, 0, 0) scale(1.015)";
+  drag.active = true;
+  suppressedMobileAccountClick = { uuid: drag.uuid, until: Date.now() + 700 };
+  drag.frame = window.requestAnimationFrame(() => animateMobileAccountDrag(drag));
+}
+
+function animateMobileAccountDrag(drag: MobileAccountDragState): void {
+  if (mobileAccountDragState !== drag || !drag.active || !drag.row.isConnected) {
+    clearMobileAccountDrag(drag);
+    return;
+  }
+  drag.row.style.transform = `translate3d(0, ${drag.latestY - drag.startY}px, 0) scale(1.015)`;
+  if (drag.moved) {
+    const bounds = drag.list.getBoundingClientRect();
+    if (drag.latestY < bounds.top + 34) drag.list.scrollTop -= 7;
+    else if (drag.latestY > bounds.bottom - 34) drag.list.scrollTop += 7;
+  }
+
+  const bounds = drag.list.getBoundingClientRect();
+  let target: HTMLElement | null = null;
+  let insertBefore = true;
+  if (drag.latestY >= bounds.top && drag.latestY <= bounds.bottom) {
+    const hit = document.elementFromPoint(drag.latestX, drag.latestY)
+      ?.closest<HTMLElement>(".account-row[data-switch-uuid]") ?? null;
+    if (hit && hit !== drag.row && drag.list.contains(hit)) {
+      target = hit;
+      const rect = hit.getBoundingClientRect();
+      insertBefore = drag.latestY < rect.top + rect.height / 2;
+    } else {
+      const cards = Array.from(drag.list.querySelectorAll<HTMLElement>(".account-row[data-switch-uuid]"))
+        .filter((card) => card !== drag.row);
+      for (const card of cards) {
+        const rect = card.getBoundingClientRect();
+        target = card;
+        if (drag.latestY < rect.top + rect.height / 2) {
+          insertBefore = true;
+          break;
+        }
+        insertBefore = false;
+      }
+    }
+  }
+  if (drag.targetRow !== target || drag.insertBefore !== insertBefore) {
+    drag.targetRow?.classList.remove("drag-over-top", "drag-over-bottom");
+    drag.targetRow = target;
+    drag.insertBefore = insertBefore;
+    if (target) target.classList.add(insertBefore ? "drag-over-top" : "drag-over-bottom");
+  }
+  drag.frame = window.requestAnimationFrame(() => animateMobileAccountDrag(drag));
+}
 
 function clearDownloadToastTimer(): void {
   if (downloadToastTimer !== undefined) {
@@ -1195,11 +1311,13 @@ async function setModal(next: ModalMode): Promise<void> {
 async function callCommand(
   cmd: string,
   args: Record<string, unknown> = {},
-  optimisticTarget: AccountKey | null = null
+  optimisticTarget: AccountKey | null = null,
+  minRenderDelayMs = 0
 ): Promise<boolean> {
   if (busy) return false;
   busy = true;
   saveScrollPosition();
+  const commandStartedAt = performance.now();
   if (optimisticTarget) {
     optimisticSwitching = optimisticTarget;
     if (snapshot) {
@@ -1209,7 +1327,8 @@ async function callCommand(
     restoreScrollPosition();
   }
   try {
-    snapshot = await invoke<ManagerSnapshot>(cmd, args);
+    const commandArgs = cmd === "switch_account" ? { ...args, themeMode } : args;
+    snapshot = await invoke<ManagerSnapshot>(cmd, commandArgs);
     syncViewModeFromSnapshot(snapshot);
     return true;
   } catch (err) {
@@ -1231,6 +1350,10 @@ async function callCommand(
     }
     return false;
   } finally {
+    const remainingDelay = minRenderDelayMs - (performance.now() - commandStartedAt);
+    if (remainingDelay > 0) {
+      await new Promise((resolve) => window.setTimeout(resolve, remainingDelay));
+    }
     optimisticSwitching = null;
     busy = false;
     render();
@@ -4932,6 +5055,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  const mobileReorderEnabled =
+    isMobilePlatform(state.platform) &&
+    state.accounts.filter((account) => account.providerId === provider.id).length > 1 &&
+    state.conflicts.length === 0;
   document.querySelectorAll<HTMLElement>("[data-switch-uuid]").forEach((row) => {
     row.addEventListener("dragstart", (ev) => {
       if (isMobilePlatform(state.platform) || modal.kind !== "none" || state.conflicts.length > 0 || busy) {
@@ -5004,10 +5131,174 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         });
     });
 
+    if (mobileReorderEnabled) {
+      row.addEventListener("touchstart", (ev) => {
+        if (ev.touches.length !== 1 || modal.kind !== "none" || busy || mobileAccountDragState) return;
+        const target = ev.target instanceof Element ? ev.target : null;
+        if (target?.closest("button, a, input, select, textarea")) return;
+        const touch = ev.changedTouches[0];
+        const uuid = row.dataset.switchUuid;
+        const list = row.closest<HTMLElement>(".account-list");
+        if (!touch || !uuid || !list) return;
+        const drag: MobileAccountDragState = {
+          row,
+          list,
+          uuid,
+          touchId: touch.identifier,
+          startX: touch.clientX,
+          startY: touch.clientY,
+          offsetY: 0,
+          latestX: touch.clientX,
+          latestY: touch.clientY,
+          holdTimer: 0,
+          frame: 0,
+          active: false,
+          moved: false,
+          placeholder: null,
+          targetRow: null,
+          insertBefore: true,
+        };
+        mobileAccountDragState = drag;
+        drag.holdTimer = window.setTimeout(() => beginMobileAccountDrag(drag), 440);
+      }, { passive: true });
+
+      row.addEventListener("touchmove", (ev) => {
+        const drag = mobileAccountDragState;
+        if (!drag || drag.row !== row) return;
+        if (ev.touches.length > 1) {
+          clearMobileAccountDrag(drag);
+          return;
+        }
+        const touch = Array.from(ev.changedTouches).find((entry) => entry.identifier === drag.touchId) ??
+          Array.from(ev.touches).find((entry) => entry.identifier === drag.touchId);
+        if (!touch) return;
+        drag.latestX = touch.clientX;
+        drag.latestY = touch.clientY;
+        const distance = Math.hypot(drag.latestX - drag.startX, drag.latestY - drag.startY);
+        if (!drag.active) {
+          if (distance > 9) clearMobileAccountDrag(drag);
+          return;
+        }
+        ev.preventDefault();
+        if (distance > 6) drag.moved = true;
+      }, { passive: false });
+
+      row.addEventListener("touchend", async (ev) => {
+        const drag = mobileAccountDragState;
+        if (!drag || drag.row !== row) return;
+        const touch = Array.from(ev.changedTouches).find((entry) => entry.identifier === drag.touchId);
+        if (touch) {
+          drag.latestX = touch.clientX;
+          drag.latestY = touch.clientY;
+          if (Math.hypot(drag.latestX - drag.startX, drag.latestY - drag.startY) > 6) drag.moved = true;
+        }
+        if (!drag.active || busy || modal.kind !== "none" || state.conflicts.length > 0) {
+          clearMobileAccountDrag(drag);
+          return;
+        }
+        const targetRow = drag.targetRow;
+        const targetUuid = targetRow?.dataset.switchUuid;
+        if (!drag.moved || !targetRow || !targetUuid || targetUuid === drag.uuid || !drag.list.contains(targetRow)) {
+          clearMobileAccountDrag(drag);
+          return;
+        }
+        const ordered = state.accounts
+          .filter((account) => account.providerId === provider.id)
+          .map((account) => account.uuid);
+        const fromIdx = ordered.indexOf(drag.uuid);
+        if (fromIdx === -1) {
+          clearMobileAccountDrag(drag);
+          return;
+        }
+        ordered.splice(fromIdx, 1);
+        const toIdx = ordered.indexOf(targetUuid);
+        if (toIdx === -1) {
+          clearMobileAccountDrag(drag);
+          return;
+        }
+        ordered.splice(drag.insertBefore ? toIdx : toIdx + 1, 0, drag.uuid);
+        const originalOrder = state.accounts
+          .filter((account) => account.providerId === provider.id)
+          .map((account) => account.uuid);
+        if (ordered.every((uuid, index) => uuid === originalOrder[index])) {
+          clearMobileAccountDrag(drag);
+          return;
+        }
+
+        const cardsBefore = Array.from(drag.list.querySelectorAll<HTMLElement>(".account-row[data-switch-uuid]"));
+        const startTops = new Map<HTMLElement, number>();
+        for (const card of cardsBefore) {
+          startTops.set(card, card === row ? drag.latestY - drag.offsetY : card.getBoundingClientRect().top);
+        }
+        window.clearTimeout(drag.holdTimer);
+        if (drag.frame) window.cancelAnimationFrame(drag.frame);
+        drag.targetRow?.classList.remove("drag-over-top", "drag-over-bottom");
+        drag.placeholder?.remove();
+        row.classList.remove("dragging", "mobile-dragging");
+        row.style.position = "";
+        row.style.top = "";
+        row.style.left = "";
+        row.style.width = "";
+        row.style.boxSizing = "";
+        row.style.margin = "";
+        row.style.zIndex = "";
+        row.style.transition = "";
+        row.style.transform = "";
+        const insertAt = drag.insertBefore ? targetRow : targetRow.nextSibling;
+        drag.list.insertBefore(row, insertAt);
+        mobileAccountDragState = null;
+
+        const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 170;
+        if (duration > 0) {
+          const animatedRows: HTMLElement[] = [];
+          const cardsAfter = Array.from(drag.list.querySelectorAll<HTMLElement>(".account-row[data-switch-uuid]"));
+          for (const card of cardsAfter) {
+            const startTop = startTops.get(card);
+            if (startTop === undefined) continue;
+            const deltaY = startTop - card.getBoundingClientRect().top;
+            if (Math.abs(deltaY) < 0.5) continue;
+            card.style.transition = "none";
+            card.style.transform = `translate3d(0, ${deltaY}px, 0)`;
+            animatedRows.push(card);
+          }
+          void drag.list.offsetHeight;
+          window.requestAnimationFrame(() => {
+            for (const card of animatedRows) {
+              card.style.transition = `transform ${duration}ms cubic-bezier(0.22, 0.72, 0.18, 1)`;
+              card.style.transform = "translate3d(0, 0, 0)";
+            }
+            window.setTimeout(() => {
+              for (const card of animatedRows) {
+                card.style.transition = "";
+                card.style.transform = "";
+              }
+            }, duration + 40);
+          });
+        }
+        suppressedMobileAccountClick = { uuid: drag.uuid, until: Date.now() + 700 };
+        await callCommand("reorder_accounts", {
+          providerId: provider.id,
+          orderedUuids: ordered,
+        }, null, duration + 30);
+      }, { passive: true });
+
+      row.addEventListener("touchcancel", () => {
+        const drag = mobileAccountDragState;
+        if (drag?.row === row) clearMobileAccountDrag(drag);
+      }, { passive: true });
+    }
+
     row.addEventListener("click", async () => {
-      if (modal.kind !== "none" || state.conflicts.length > 0) return;
       const uuid = row.dataset.switchUuid;
       if (!uuid) return;
+      if (suppressedMobileAccountClick?.uuid === uuid) {
+        if (Date.now() <= suppressedMobileAccountClick.until) {
+          suppressedMobileAccountClick = null;
+          return;
+        }
+        suppressedMobileAccountClick = null;
+      }
+      if (modal.kind !== "none" || state.conflicts.length > 0) return;
       if (
         state.activeAccount?.providerId === provider.id &&
         state.activeAccount?.uuid === uuid &&

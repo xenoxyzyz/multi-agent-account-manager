@@ -161,8 +161,9 @@ async fn switch_account(
   mgr: State<'_, Arc<SessionManager>>,
   provider_id: String,
   uuid: String,
+  theme_mode: Option<String>,
 ) -> Result<ManagerSnapshot, String> {
-  mgr.switch_account(&app, &provider_id, &uuid).await
+  mgr.switch_account_with_theme(&app, &provider_id, &uuid, theme_mode).await
 }
 
 #[tauri::command]

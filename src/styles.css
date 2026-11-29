@@ -1005,6 +1005,24 @@ body,
   opacity: 0.48;
 }
 
+.account-row.mobile-dragging {
+  opacity: 0.98;
+  pointer-events: none;
+  cursor: grabbing;
+  touch-action: none;
+  will-change: transform;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.24);
+}
+
+.account-row-placeholder {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  border: 1px dashed var(--primary);
+  border-radius: 11px;
+  background: rgba(0, 100, 224, 0.06);
+  pointer-events: none;
+}
+
 .account-row.drag-over-top {
   box-shadow: inset 0 2px 0 0 var(--primary);
 }
