@@ -34,6 +34,7 @@ import type {
 type AccountDraft = {
   draft: string;
   proxyDraft: string;
+  customUrlDraft: string;
   timezoneDraft: string;
   cookieDraft?: string;
   cookieImporting?: boolean;
@@ -1693,6 +1694,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div class="modal-card">
           <div class="modal-title">${title}</div>
           <input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="Display name" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />
+          <label class="modal-desc" for="modal-custom-url-input">Custom HTTPS URL (leave blank to use the service default)</label>
+          <input id="modal-custom-url-input" class="modal-input" type="url" maxlength="2048" placeholder="https://example.com/" value="${escapeHtml(modal.customUrlDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
+          <div class="modal-hint">Opens in this account’s isolated browser with its existing cookies and time zone.</div>
           ${supportsProxy ? `
             <label class="modal-desc" for="modal-proxy-input">HTTP CONNECT proxy (leave blank to use system network)</label>
             <div class="proxy-input-row">
@@ -4735,7 +4739,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   const openAddModal = async () => {
-    await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", timezoneDraft: "", cookieDraft: "" });
+    await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", customUrlDraft: "", timezoneDraft: "", cookieDraft: "" });
   };
   document.querySelector("#add-account-btn")?.addEventListener("click", openAddModal);
   document.querySelector("#stage-add-btn")?.addEventListener("click", openAddModal);
@@ -4881,6 +4885,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           account: acc,
           draft: acc.autoAlias ? "" : acc.alias,
           proxyDraft: acc.proxyUrl ?? "",
+          customUrlDraft: acc.customUrl ?? "",
           timezoneDraft: acc.timezone ?? "",
           cookieDraft: "",
         });
@@ -5644,7 +5649,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document
     .querySelectorAll<HTMLInputElement>(
-      "#modal-alias-input, #modal-proxy-input, #modal-timezone-input, #modal-shortcut-input, #modal-group-name-input"
+      "#modal-alias-input, #modal-proxy-input, #modal-custom-url-input, #modal-timezone-input, #modal-shortcut-input, #modal-group-name-input"
     )
     .forEach((input) => {
       input.addEventListener("input", () => {
@@ -5655,6 +5660,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             document.querySelector("#proxy-test-result")?.remove();
           } else if (input.id === "modal-timezone-input") {
             modal.timezoneDraft = input.value;
+          } else if (input.id === "modal-custom-url-input") {
+            modal.customUrlDraft = input.value;
           } else {
             modal.draft = input.value;
           }
@@ -5730,6 +5737,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const supportsProxy = supportsAccountProxy(state.platform);
       const alias = currentModal.draft.trim();
       const proxyUrl = supportsProxy ? currentModal.proxyDraft.trim() : undefined;
+      const customUrl = currentModal.customUrlDraft.trim();
       const timezone = currentModal.timezoneDraft.trim();
       currentModal.error = undefined;
       currentModal.saving = true;
@@ -5742,6 +5750,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             providerId: currentModal.providerId,
             alias,
             proxyUrl,
+            customUrl,
             timezone,
             rawCookies: rawCookies || undefined,
           })
@@ -5750,6 +5759,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             uuid: currentModal.account.uuid,
             alias,
             proxyUrl,
+            customUrl,
             timezone,
           });
       } finally {

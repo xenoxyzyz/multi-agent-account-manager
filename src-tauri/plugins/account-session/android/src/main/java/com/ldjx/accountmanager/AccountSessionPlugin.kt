@@ -68,6 +68,11 @@ class DeleteProfileArgs {
 }
 
 @InvokeArg
+class DiscardCachedPageArgs {
+    var uuid: String = ""
+}
+
+@InvokeArg
 class CopyProfileCookieArgs {
     var uuid: String = ""
     var url: String = ""
@@ -246,6 +251,15 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             } catch (t: Throwable) {
                 invoke.reject(t.message ?: "Failed to delete Android profile")
             }
+        }
+    }
+
+    @Command
+    fun discardCachedPage(invoke: Invoke) {
+        val args = invoke.parseArgs(DiscardCachedPageArgs::class.java)
+        activity.runOnUiThread {
+            RecentAccountPages.discardProfile(args.uuid)
+            invoke.resolve(JSObject())
         }
     }
 

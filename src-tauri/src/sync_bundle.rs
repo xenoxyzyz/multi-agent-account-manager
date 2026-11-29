@@ -1302,6 +1302,7 @@ mod tests {
         created_at_ms: 1700000000000,
         auto_alias: false,
         proxy_url: None,
+        custom_url: Some("https://example.org/account".to_string()),
         timezone: Some("America/New_York".to_string()),
         avatar_url: None,
         quota_text: None,
@@ -1322,6 +1323,7 @@ mod tests {
     let dec = decrypt_sync_bundle(&encrypted, "pass1234").expect("decrypt ok");
     assert_eq!(dec.accounts.len(), 1);
     assert_eq!(dec.accounts[0].alias, "work@example.com");
+    assert_eq!(dec.accounts[0].custom_url.as_deref(), Some("https://example.org/account"));
     assert_eq!(
       dec.account_cookies["muse:11111111-1111-4111-8111-111111111111"][0].value,
       "secret-val"

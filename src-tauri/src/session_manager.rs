@@ -56,6 +56,29 @@ const GROUP_IDLE_RECLAIM_MS: u64 = 10 * 60 * 1000;
 #[cfg(desktop)]
 const MAX_CONCURRENT_PREWARMS: usize = 2;
 
+fn apply_account_custom_url(
+  spec: &mut ProviderSpec,
+  raw_custom_url: Option<&str>,
+) -> Result<(), String> {
+  let Some(url) = platform::parse_account_custom_url(raw_custom_url.unwrap_or_default())? else {
+    return Ok(());
+  };
+  let host = url
+    .host_str()
+    .ok_or_else(|| "The custom HTTPS URL is missing a hostname".to_string())?;
+  spec.info.entry_url = url.to_string();
+  let normalized_host = host.to_ascii_lowercase();
+  if !spec.allowed_hosts.iter().any(|allowed| {
+    let allowed = allowed.to_ascii_lowercase();
+    allowed == "*"
+      || normalized_host == allowed
+      || normalized_host.ends_with(&format!(".{allowed}"))
+  }) {
+    spec.allowed_hosts.push(host.to_string());
+  }
+  Ok(())
+}
+
 #[cfg(desktop)]
 const BACKGROUND_RAF_INIT_JS: &str = r#"(() => {
   try {
@@ -4892,6 +4915,7 @@ impl SessionManager {
     raw_provider: &str,
     raw_alias: &str,
     raw_proxy_url: Option<&str>,
+    raw_custom_url: Option<&str>,
     raw_timezone: Option<&str>,
     raw_cookies: Option<&str>,
   ) -> Result<ManagerSnapshot, String> {
@@ -4904,6 +4928,8 @@ impl SessionManager {
     };
     let proxy_url = platform::parse_account_proxy(raw_proxy_url.unwrap_or_default())?
       .map(|url| platform::format_account_proxy(&url));
+    let custom_url = platform::parse_account_custom_url(raw_custom_url.unwrap_or_default())?
+      .map(|url| url.to_string());
     let timezone = platform::parse_account_timezone(raw_timezone.unwrap_or_default())?;
     let proxy_raw = proxy_url.clone().unwrap_or_default();
 
@@ -4912,8 +4938,9 @@ impl SessionManager {
       .filter(|s| !s.is_empty());
 
     let (parsed_cookie_specs, cookie_hint, url_opt, spec_enabled_check) = {
-      let spec = resolve_provider(&provider_id)
+      let mut spec = resolve_provider(&provider_id)
         .ok_or_else(|| "No matching service configuration was found".to_string())?;
+      apply_account_custom_url(&mut spec, custom_url.as_deref())?;
       if !spec.info.enabled {
         return Err(format!("{} is not yet supported; adding embedded accounts is currently unavailable", spec.info.name));
       }
@@ -4965,6 +4992,7 @@ impl SessionManager {
         created_at_ms: now_ms(),
         auto_alias,
         proxy_url,
+        custom_url,
         timezone,
         avatar_url: None,
         quota_text: None,
@@ -5050,6 +5078,7 @@ impl SessionManager {
     raw_uuid: &str,
     raw_alias: &str,
     raw_proxy_url: Option<&str>,
+    raw_custom_url: Option<&str>,
     raw_timezone: Option<&str>,
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Invalid service identifier".to_string())?;
@@ -5057,11 +5086,16 @@ impl SessionManager {
     let alias = raw_alias.trim();
     if alias.is_empty()
       && raw_timezone.is_none()
+      && raw_custom_url.is_none()
       && (raw_proxy_url.is_none() || !platform::SUPPORTS_ACCOUNT_PROXY)
     {
       return Err("Account alias cannot be empty".to_string());
     }
     let proxy_update = raw_proxy_url.map(platform::parse_account_proxy).transpose()?;
+    let custom_url_update = raw_custom_url
+      .map(platform::parse_account_custom_url)
+      .transpose()?
+      .map(|url| url.map(|url| url.to_string()));
     let timezone_update = raw_timezone.map(platform::parse_account_timezone).transpose()?;
 
     let mut locked = self.inner.lock().await;
@@ -5081,13 +5115,17 @@ impl SessionManager {
     if let Some(proxy) = proxy_update {
       updated.proxy_url = proxy.map(|url| platform::format_account_proxy(&url));
     }
+    if let Some(custom_url) = custom_url_update {
+      updated.custom_url = custom_url;
+    }
     if let Some(tz) = timezone_update {
       updated.timezone = tz;
     }
     let proxy_changed = updated.proxy_url != locked.store.accounts[index].proxy_url;
+    let custom_url_changed = updated.custom_url != locked.store.accounts[index].custom_url;
     let timezone_changed = updated.timezone != locked.store.accounts[index].timezone;
-    if (proxy_changed || timezone_changed) && !locked.conflicts.is_empty() {
-      return Err("Resolve the UUID ownership conflict before changing the proxy or time zone".to_string());
+    if (proxy_changed || custom_url_changed || timezone_changed) && !locked.conflicts.is_empty() {
+      return Err("Resolve the UUID ownership conflict before changing the custom URL, proxy, or time zone".to_string());
     }
     if updated == locked.store.accounts[index] {
       return Ok(Self::snapshot_from_locked(&locked));
@@ -5099,7 +5137,7 @@ impl SessionManager {
     }
 
     #[cfg(desktop)]
-    if proxy_changed || timezone_changed {
+    if proxy_changed || custom_url_changed || timezone_changed {
       let key = AccountKey {
         provider_id: provider_id.clone(),
         uuid: uuid.clone(),
@@ -5121,6 +5159,32 @@ impl SessionManager {
           .open_desktop_session(app, account, app_data_dir, next_seq, view_instance_id, false)
           .await;
       }
+    }
+
+    #[cfg(mobile)]
+    if custom_url_changed || timezone_changed {
+      let key = AccountKey {
+        provider_id: provider_id.clone(),
+        uuid: uuid.clone(),
+      };
+      let was_active = locked.active_slot.as_ref().is_some_and(|slot| slot.account_key == key);
+      if was_active {
+        let next_seq = self.current_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        self.hide_foreground_slot(app, next_seq, &mut locked).await;
+        locked.notice = None;
+        let account = locked.store.accounts[index].clone();
+        let view_instance_id = self.view_counter.fetch_add(1, Ordering::SeqCst);
+        drop(locked);
+        #[cfg(target_os = "android")]
+        let _ = crate::platform::mobile::discard_cached_page(app, &uuid).await;
+        return self
+          .open_mobile_session(app, account, next_seq, view_instance_id, true)
+          .await;
+      }
+      drop(locked);
+      #[cfg(target_os = "android")]
+      let _ = crate::platform::mobile::discard_cached_page(app, &uuid).await;
+      return Ok(self.get_snapshot().await);
     }
 
     if let Some(slot) = &locked.active_slot {
@@ -5156,18 +5220,21 @@ impl SessionManager {
     if !locked.conflicts.is_empty() {
       return Err("UUID ownership conflicts exist. Resolve them first".to_string());
     }
-    if locked.store.pending_cleanup.contains(&key)
-      || !locked.store.accounts.iter().any(|account| {
-        account.provider_id == key.provider_id && account.uuid == key.uuid
-      })
-    {
+    if locked.store.pending_cleanup.contains(&key) {
       return Err("Account ownership verification failed; no available account was found".to_string());
     }
-    let spec = resolve_provider(&provider_id)
+    let account = locked
+      .store
+      .accounts
+      .iter()
+      .find(|account| account.provider_id == key.provider_id && account.uuid == key.uuid)
+      .ok_or_else(|| "Account ownership verification failed; no available account was found".to_string())?;
+    let mut spec = resolve_provider(&provider_id)
       .ok_or_else(|| "No matching service configuration was found".to_string())?;
     if !spec.info.enabled {
       return Err("This service is not yet available for in-app embedding".to_string());
     }
+    apply_account_custom_url(&mut spec, account.custom_url.as_deref())?;
     let url = Url::parse(&spec.info.entry_url).map_err(|_| "The service entry URL is invalid".to_string())?;
 
     #[cfg(target_os = "macos")]
@@ -5542,11 +5609,12 @@ impl SessionManager {
         .iter()
         .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
         .ok_or_else(|| "The corresponding account record was not found".to_string())?;
-      let spec = resolve_provider(&provider_id)
+      let mut spec = resolve_provider(&provider_id)
         .ok_or_else(|| "No matching service configuration was found".to_string())?;
       if !spec.info.enabled {
         return Err("This service is not yet available for in-app embedding".to_string());
       }
+      apply_account_custom_url(&mut spec, account.custom_url.as_deref())?;
       let url = Url::parse(&spec.info.entry_url).map_err(|_| "The service entry URL is invalid".to_string())?;
       let default_host = url
         .host_str()
@@ -6249,10 +6317,13 @@ impl SessionManager {
     let mut cookie_account_count = 0usize;
 
     for acc in &accounts {
-      let Some(spec) = resolve_provider(&acc.provider_id) else {
+      let Some(mut spec) = resolve_provider(&acc.provider_id) else {
         continue;
       };
       if !spec.info.enabled {
+        continue;
+      }
+      if apply_account_custom_url(&mut spec, acc.custom_url.as_deref()).is_err() {
         continue;
       }
       let key_str = format!("{}:{}", acc.provider_id.as_str(), acc.uuid);
@@ -6498,10 +6569,13 @@ impl SessionManager {
         if specs.is_empty() {
           continue;
         }
-        let Some(spec) = resolve_provider(&acc.provider_id) else {
+        let Some(mut spec) = resolve_provider(&acc.provider_id) else {
           continue;
         };
         if !spec.info.enabled {
+          continue;
+        }
+        if apply_account_custom_url(&mut spec, acc.custom_url.as_deref()).is_err() {
           continue;
         }
         let key = AccountKey {
@@ -8047,7 +8121,7 @@ impl SessionManager {
         let _ = webview.close();
         return Ok(());
       }
-      let spec = resolve_provider(&key.provider_id)
+      let mut spec = resolve_provider(&key.provider_id)
         .ok_or_else(|| "No matching service configuration was found".to_string())?;
       let account = locked
         .store
@@ -8055,6 +8129,7 @@ impl SessionManager {
         .iter()
         .find(|account| account.provider_id == key.provider_id && account.uuid == key.uuid)
         .ok_or_else(|| "Account not found; loading was blocked".to_string())?;
+      apply_account_custom_url(&mut spec, account.custom_url.as_deref())?;
       let proxy_url = platform::parse_account_proxy(account.proxy_url.as_deref().unwrap_or_default())?;
       let timezone = account.timezone.clone();
       let uuid = Uuid::parse_str(&key.uuid).map_err(|err| format!("Invalid UUID: {err}"))?;
@@ -8816,8 +8891,9 @@ impl SessionManager {
       if self.current_seq.load(Ordering::SeqCst) != expected_seq {
         return Ok(Self::snapshot_from_locked(&locked));
       }
-      let spec = resolve_provider(&account.provider_id)
+      let mut spec = resolve_provider(&account.provider_id)
         .ok_or_else(|| "No matching service configuration was found".to_string())?;
+      apply_account_custom_url(&mut spec, account.custom_url.as_deref())?;
       locked.active_slot = Some(ActiveSessionSlot {
         account_key: key,
         view_instance_id,
@@ -9077,16 +9153,9 @@ impl SessionManager {
       if self.current_seq.load(Ordering::SeqCst) != expected_seq {
         return;
       }
-      let Some(spec) = resolve_provider(&key.provider_id) else {
+      let Some(mut spec) = resolve_provider(&key.provider_id) else {
         return;
       };
-      if classify_top_level_url(&spec, &committed_url, false) != NavigationDecision::AllowHttps {
-        return;
-      }
-      if !locked.conflicts.is_empty() || locked.store.pending_cleanup.contains(&key) {
-        self.hide_foreground_slot(app, expected_seq, &mut locked).await;
-        return;
-      }
       let Some(acc) = locked
         .store
         .accounts
@@ -9094,10 +9163,22 @@ impl SessionManager {
         .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
         .cloned()
       else {
+        if classify_top_level_url(&spec, &committed_url, false) != NavigationDecision::AllowHttps {
+          return;
+        }
         self.hide_foreground_slot(app, expected_seq, &mut locked).await;
         return;
       };
-
+      if apply_account_custom_url(&mut spec, acc.custom_url.as_deref()).is_err() {
+        return;
+      }
+      if classify_top_level_url(&spec, &committed_url, false) != NavigationDecision::AllowHttps {
+        return;
+      }
+      if !locked.conflicts.is_empty() || locked.store.pending_cleanup.contains(&key) {
+        self.hide_foreground_slot(app, expected_seq, &mut locked).await;
+        return;
+      }
       let slot_matches = locked
         .active_slot
         .as_ref()
@@ -9942,10 +10023,13 @@ impl SessionManager {
             }
           }
         }
-        let Some(spec) = resolve_provider(&key.provider_id) else {
+        let Some(mut spec) = resolve_provider(&key.provider_id) else {
           return;
         };
         if !spec.info.enabled {
+          return;
+        }
+        if apply_account_custom_url(&mut spec, account.custom_url.as_deref()).is_err() {
           return;
         }
         let Ok(url) = Url::parse(&spec.info.entry_url) else {
@@ -14063,6 +14147,7 @@ mod tests {
       created_at_ms: 1,
       auto_alias: false,
       proxy_url: None,
+      custom_url: None,
       timezone: None,
       avatar_url: None,
       quota_text: None,
@@ -14157,6 +14242,22 @@ mod tests {
     let space_worker = Url::parse("https://app.meta-agents-apps.workers.dev/").unwrap();
     assert_eq!(
       classify_top_level_url(&muse, &space_worker, false),
+      NavigationDecision::AllowHttps
+    );
+  }
+
+  #[test]
+  fn custom_account_entry_url_is_allowed_for_commit_and_blank_uses_default() {
+    let mut spec = resolve_provider(&ProviderId::muse()).unwrap();
+    let default_url = spec.info.entry_url.clone();
+    apply_account_custom_url(&mut spec, Some("  ")).unwrap();
+    assert_eq!(spec.info.entry_url, default_url);
+
+    let custom_url = Url::parse("https://example.invalid/login").unwrap();
+    apply_account_custom_url(&mut spec, Some(custom_url.as_str())).unwrap();
+    assert_eq!(spec.info.entry_url, custom_url.as_str());
+    assert_eq!(
+      classify_top_level_url(&spec, &custom_url, false),
       NavigationDecision::AllowHttps
     );
   }

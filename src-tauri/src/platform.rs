@@ -86,7 +86,6 @@ pub fn build_timezone_override_init_js(timezone: &str) -> String {
   window.__maamTimezoneOverride = TZ;
 
   const nativeResolvedOptions = NativeDTF.prototype.resolvedOptions;
-  const nativeFormat = NativeDTF.prototype.format;
   const nativeFormatToParts = NativeDTF.prototype.formatToParts;
   const nativeValueOf = NativeDate.prototype.valueOf;
   const nativeGetUTCFullYear = NativeDate.prototype.getUTCFullYear;
@@ -319,7 +318,6 @@ pub fn build_timezone_override_init_js(timezone: &str) -> String {
       return _origResolved.call(this);
     }};
   }}
-  void nativeFormat;
 }})();"#
   )
 }
@@ -369,6 +367,26 @@ pub fn parse_account_proxy(raw: &str) -> Result<Option<url::Url>, String> {
     {
       return Err(invalid());
     }
+  }
+  Ok(Some(parsed))
+}
+
+pub fn parse_account_custom_url(raw: &str) -> Result<Option<url::Url>, String> {
+  let raw = raw.trim();
+  if raw.is_empty() {
+    return Ok(None);
+  }
+  let invalid = || "Enter a valid HTTPS URL without embedded username or password".to_string();
+  if raw.len() > 2048 || raw.chars().any(char::is_whitespace) {
+    return Err(invalid());
+  }
+  let parsed = url::Url::parse(raw).map_err(|_| invalid())?;
+  if parsed.scheme() != "https"
+    || parsed.host().is_none()
+    || !parsed.username().is_empty()
+    || parsed.password().is_some()
+  {
+    return Err(invalid());
   }
   Ok(Some(parsed))
 }
@@ -2274,6 +2292,25 @@ mod tests {
       "http://proxy!bad.local:7890",
     ] {
       assert!(parse_account_proxy(invalid).is_err(), "expected error for {invalid}");
+    }
+  }
+
+  #[test]
+  fn parse_account_custom_url_accepts_https_and_rejects_unsafe_values() {
+    assert_eq!(parse_account_custom_url("  "), Ok(None));
+    let parsed = parse_account_custom_url(" https://example.com/path?q=1#top ")
+      .unwrap()
+      .unwrap();
+    assert_eq!(parsed.as_str(), "https://example.com/path?q=1#top");
+
+    for invalid in [
+      "http://example.com",
+      "javascript:alert(1)",
+      "example.com",
+      "https://user:pass@example.com",
+      "https://example.com/path with spaces",
+    ] {
+      assert!(parse_account_custom_url(invalid).is_err(), "expected error for {invalid}");
     }
   }
 

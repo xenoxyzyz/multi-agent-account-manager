@@ -48,6 +48,7 @@ async fn add_account(
   provider_id: String,
   alias: String,
   proxy_url: Option<String>,
+  custom_url: Option<String>,
   timezone: Option<String>,
   raw_cookies: Option<String>,
 ) -> Result<ManagerSnapshot, String> {
@@ -57,6 +58,7 @@ async fn add_account(
       &provider_id,
       &alias,
       proxy_url.as_deref(),
+      custom_url.as_deref(),
       timezone.as_deref(),
       raw_cookies.as_deref(),
     )
@@ -71,6 +73,7 @@ async fn rename_account(
   uuid: String,
   alias: String,
   proxy_url: Option<String>,
+  custom_url: Option<String>,
   timezone: Option<String>,
 ) -> Result<ManagerSnapshot, String> {
   mgr
@@ -80,6 +83,7 @@ async fn rename_account(
       &uuid,
       &alias,
       proxy_url.as_deref(),
+      custom_url.as_deref(),
       timezone.as_deref(),
     )
     .await

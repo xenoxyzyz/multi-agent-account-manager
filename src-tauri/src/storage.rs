@@ -140,6 +140,8 @@ pub struct AccountRecord {
   #[serde(default)]
   pub proxy_url: Option<String>,
   #[serde(default)]
+  pub custom_url: Option<String>,
+  #[serde(default)]
   pub timezone: Option<String>,
   #[serde(default)]
   pub avatar_url: Option<String>,
@@ -479,6 +481,23 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+      let custom_url_raw = item_obj
+        .get("customUrl")
+        .or_else(|| item_obj.get("custom_url"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+      let custom_url = match custom_url_raw {
+        Some(raw) => match crate::platform::parse_account_custom_url(&raw) {
+          Ok(Some(url)) => Some(url.to_string()),
+          Ok(None) => None,
+          Err(_) => {
+            dirty = true;
+            None
+          }
+        },
+        None => None,
+      };
       let avatar_url = item_obj
         .get("avatarUrl")
         .or_else(|| item_obj.get("avatar_url"))
@@ -537,6 +556,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         created_at_ms,
         auto_alias,
         proxy_url,
+        custom_url,
         timezone,
         avatar_url,
         quota_text,
@@ -1226,26 +1246,30 @@ mod tests {
           "providerId": "muse",
           "uuid": "00000000-0000-4000-8000-000000000001",
           "alias": "camel",
-          "proxyUrl": " http://127.0.0.1:7890 "
+          "proxyUrl": " http://127.0.0.1:7890 ",
+          "customUrl": " https://custom.example/path "
         },
         {
           "providerId": "muse",
           "uuid": "00000000-0000-4000-8000-000000000002",
           "alias": "snake",
-          "proxy_url": "http://127.0.0.1:8888"
+          "proxy_url": "http://127.0.0.1:8888",
+          "custom_url": "https://sub.example.com/"
         },
         {
           "providerId": "muse",
           "uuid": "00000000-0000-4000-8000-000000000003",
           "alias": "null_and_empty",
           "proxyUrl": null,
-          "proxy_url": "   "
+          "proxy_url": "   ",
+          "customUrl": "   "
         },
         {
           "providerId": "muse",
           "uuid": "00000000-0000-4000-8000-000000000004",
           "alias": "bad_type",
-          "proxyUrl": 12345
+          "proxyUrl": 12345,
+          "customUrl": 12345
         }
       ]
     });
@@ -1254,8 +1278,12 @@ mod tests {
     assert_eq!(store.accounts.len(), 4);
     assert_eq!(store.accounts[0].proxy_url.as_deref(), Some("http://127.0.0.1:7890"));
     assert_eq!(store.accounts[1].proxy_url.as_deref(), Some("http://127.0.0.1:8888"));
+    assert_eq!(store.accounts[0].custom_url.as_deref(), Some("https://custom.example/path"));
+    assert_eq!(store.accounts[1].custom_url.as_deref(), Some("https://sub.example.com/"));
     assert_eq!(store.accounts[2].proxy_url, None);
     assert_eq!(store.accounts[3].proxy_url, None);
+    assert_eq!(store.accounts[2].custom_url, None);
+    assert_eq!(store.accounts[3].custom_url, None);
     assert!(store.settings.minimize_to_tray);
     assert!(!store.settings.global_shortcut.is_empty());
   }

@@ -62,6 +62,7 @@ export interface AccountRecord {
   createdAtMs: number;
   autoAlias: boolean;
   proxyUrl: string | null;
+  customUrl: string | null;
   timezone: string | null;
   avatarUrl: string | null;
   quotaText: string | null;

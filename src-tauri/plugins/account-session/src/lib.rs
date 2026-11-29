@@ -226,6 +226,20 @@ pub async fn delete_profile(app: &AppHandle, uuid: &str) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
+#[cfg(target_os = "android")]
+pub async fn discard_cached_page(app: &AppHandle, uuid: &str) -> Result<(), String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async::<serde_json::Value>(
+      "discardCachedPage",
+      serde_json::json!({ "uuid": uuid }),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
 #[cfg(mobile)]
 pub async fn copy_profile_cookie(app: &AppHandle, uuid: &str, url: &str) -> Result<(), String> {
   let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
