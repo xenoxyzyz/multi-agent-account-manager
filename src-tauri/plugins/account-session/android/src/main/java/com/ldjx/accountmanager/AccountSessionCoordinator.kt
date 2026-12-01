@@ -17,6 +17,7 @@ data class AndroidAccountSessionSpec(
     val timezone: String? = null,
     val timezoneInitScript: String? = null,
     val themeMode: String? = null,
+    val proxyUrl: String? = null,
     val switchSeq: Long,
     val viewInstanceId: Long,
     val isColdStart: Boolean,

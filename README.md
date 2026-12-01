@@ -37,6 +37,8 @@ A cross-platform (macOS / Windows / Android / iOS) AI assistant multi-account is
   - Supports `⌘1~9` / `Ctrl+1~9` and `⌘↑`/`⌘↓`/`⌘[`/`⌘]` account-switching shortcuts, global show/hide shortcuts, minimizing to the system tray on close, and following the system dark-mode setting.
   - Supports an independent HTTP CONNECT proxy per account (`http://host:port`; macOS / Windows / iOS) with one-click speed tests, remaining authentication Cookie lifetime display, one-click copying of the current account's Cookie, and in-app GitHub Releases updates with `SHA-256` verification.
 
+| **Cue (`cue.im`)** | Enabled | Native RPC + Socket.IO direct messaging/group chat, browser Google OAuth, and daily/bonus credits sync |
+
 ---
 
 ## How to Use Core Features
@@ -76,7 +78,13 @@ A cross-platform (macOS / Windows / Android / iOS) AI assistant multi-account is
 2. When multiple Muse accounts share a proxy or use the system default proxy, leaving the option on helps prevent IP rate limits from concurrent requests. If each account has its own dedicated proxy, turn off isolation to keep all accounts warmed in the background.
 3. On iOS / Android, only the current account session is open at a time and closes when you return. There is no background keep-alive or scheduled polling, so no extra configuration is needed.
 
-### 5. Configure a separate proxy for each account (Windows Clash Verge example)
+### 5. Configure account proxies (proxy pools / Resin / Clash Verge)
+
+#### Built-in router-style proxy pools (recommended)
+
+Create a pool from the provider toolbar, enter one proxy per line (supports port ranges and `{account}` sticky templates), test nodes in bulk, bind accounts, and save. Pool routing prefers a stable egress node and fails over when a node is unhealthy. SOCKS5 and authenticated proxies are supported.
+
+#### Individual proxy with Clash Verge (Windows / macOS)
 
 1. **Add a global extension script**: Open **Clash Verge**, select **Subscriptions** in the left sidebar, find **Global Extension Script**, right-click it, choose **Edit file**, and add the following script:
 
@@ -260,3 +268,7 @@ cd relay-worker && npx wrangler deploy
 This project is a member of and gratefully acknowledges the [LINUX DO](https://linux.do/) open-source community.
 
 This project is open source under the [Apache-2.0](LICENSE) license.
+
+- **Credits and protocol capture**: Native Muse, Hark, and Cue transports, protocol capture controls/export, Cue/Muse protocol chat, and media attachments are available alongside web sessions.
+- **Mobile controls**: iOS and Android provide Messages / Contacts / Me navigation, contact search and collapsible provider groups, app settings, proxy-pool management, sync and update controls.
+- **Proxy pools and protocol proxies**: In addition to per-account HTTP CONNECT, configure HTTP or SOCKS5 proxy pools with sticky routing, bulk latency tests, health indicators and automatic failover. Protocol transports honor applicable proxy settings.
