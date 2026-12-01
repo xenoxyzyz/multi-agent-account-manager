@@ -151,6 +151,171 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val MUSE_NARROW_SPLIT_LAYOUT_INIT_SCRIPT = """
+            (() => {
+              try {
+                const host = (location.hostname || '').toLowerCase();
+                if ((host !== 'muse.ai' && !host.endsWith('.muse.ai')) || window !== window.top) return;
+                if (window.__maamMuseNarrowSplitInstalled) return;
+                window.__maamMuseNarrowSplitInstalled = true;
+
+                const styleId = '__maam_muse_narrow_split_style';
+                const installStyle = () => {
+                  if (document.getElementById(styleId)) return;
+                  const parent = document.head || document.documentElement;
+                  if (!parent) return;
+                  const style = document.createElement('style');
+                  style.id = styleId;
+                  style.textContent = `
+                    @media (max-width: 600px) {
+                      [data-maam-muse-process-panel-solid="true"] {
+                        opacity: 1 !important;
+                        transition-property: transform, translate !important;
+                      }
+                      [data-maam-muse-narrow-split="true"] > [data-maam-muse-narrow-pane="left"] {
+                        flex: 0 0 45% !important;
+                        width: 45% !important;
+                        min-width: 0 !important;
+                        max-width: 45% !important;
+                        box-sizing: border-box !important;
+                      }
+                      [data-maam-muse-narrow-split="true"] > [data-maam-muse-narrow-pane="right"] {
+                        flex: 0 0 55% !important;
+                        width: 55% !important;
+                        min-width: 0 !important;
+                        max-width: 55% !important;
+                        box-sizing: border-box !important;
+                      }
+                      [data-maam-muse-narrow-split="true"] > [data-maam-muse-narrow-pane] {
+                        min-width: 0 !important;
+                        transition: none !important;
+                        white-space: normal !important;
+                        overflow-wrap: anywhere !important;
+                        word-break: normal !important;
+                        text-overflow: clip !important;
+                      }
+                      [data-maam-muse-narrow-split="true"] > [data-maam-muse-narrow-pane] * {
+                        min-width: 0 !important;
+                        white-space: normal !important;
+                        overflow-wrap: anywhere !important;
+                        word-break: normal !important;
+                        text-overflow: clip !important;
+                      }
+                      [data-maam-muse-narrow-split="true"] > [data-maam-muse-narrow-pane] .truncate,
+                      [data-maam-muse-narrow-split="true"] > [data-maam-muse-narrow-pane] [class*="line-clamp"] {
+                        display: block !important;
+                        overflow: visible !important;
+                        -webkit-box-orient: initial !important;
+                        -webkit-line-clamp: unset !important;
+                        line-clamp: unset !important;
+                      }
+                      [data-maam-muse-narrow-split="true"] > [data-maam-muse-narrow-pane] pre {
+                        white-space: pre-wrap !important;
+                        overflow-wrap: anywhere !important;
+                      }
+                    }
+                  `;
+                  parent.appendChild(style);
+                };
+                let observer = null;
+                const panelSolidAttribute = 'data-maam-muse-process-panel-solid';
+                const markedPanelNodes = new Set();
+
+                const markSolidPanelAncestors = (row, viewportWidth, minHeight, activeNodes) => {
+                  const viewportHeight = window.innerHeight || 600;
+                  let node = row;
+                  let depth = 0;
+                  while (node && node !== document.body && node !== document.documentElement && depth++ < 12) {
+                    const rect = node.getBoundingClientRect();
+                    const computed = getComputedStyle(node);
+                    const panelSized = rect.width >= Math.max(300, viewportWidth * 0.9) && rect.height >= minHeight;
+                    if (panelSized) {
+                      const radius = Math.max(
+                        parseFloat(computed.borderTopLeftRadius) || 0,
+                        parseFloat(computed.borderTopRightRadius) || 0,
+                        parseFloat(computed.borderBottomLeftRadius) || 0,
+                        parseFloat(computed.borderBottomRightRadius) || 0,
+                      );
+                      const semanticDialog = node.matches('[role="dialog"], [aria-modal="true"], [data-radix-dialog-content]');
+                      const partialHeightCard = rect.height < viewportHeight * 0.98 && radius > 0;
+                      const fadingPanel = Number.parseFloat(computed.opacity) < 0.999 &&
+                        (rect.height < viewportHeight * 0.98 || computed.position === 'fixed');
+                      if (semanticDialog || partialHeightCard || fadingPanel) {
+                        node.setAttribute(panelSolidAttribute, 'true');
+                        activeNodes.add(node);
+                      }
+                    }
+                    node = node.parentElement;
+                  }
+                };
+
+                const scan = () => {
+                  const root = document.documentElement;
+                  if (!root) return;
+                  installStyle();
+                  const activePanelNodes = new Set();
+                  if (!observer && typeof MutationObserver === 'function') {
+                    observer = new MutationObserver(scheduleScan);
+                    observer.observe(root, {
+                      childList: true,
+                      subtree: true,
+                      attributes: true,
+                      attributeFilter: ['class', 'role', 'aria-modal', 'aria-hidden', 'data-state', 'hidden'],
+                    });
+                  }
+                  const viewportWidth = root.clientWidth || window.innerWidth || 0;
+                  if (viewportWidth <= 0 || viewportWidth > 600) {
+                    markedPanelNodes.forEach((node) => node.removeAttribute(panelSolidAttribute));
+                    markedPanelNodes.clear();
+                    return;
+                  }
+                  document.querySelectorAll('div.flex.flex-row').forEach((row) => {
+                    const rowStyle = getComputedStyle(row);
+                    if (rowStyle.display !== 'flex' || rowStyle.flexDirection !== 'row') return;
+                    const rect = row.getBoundingClientRect();
+                    const minHeight = Math.min(400, (window.innerHeight || 600) * 0.55);
+                    if (rect.left > 4 || rect.width < Math.max(300, viewportWidth * 0.9) || rect.height < minHeight) return;
+                    const children = Array.from(row.children).filter((child) => {
+                      const childRect = child.getBoundingClientRect();
+                      return getComputedStyle(child).display !== 'none' && childRect.width > 1 && childRect.height > 1;
+                    });
+                    if (children.length !== 2) return;
+                    const left = children[0].getBoundingClientRect();
+                    const right = children[1].getBoundingClientRect();
+                    const wasAlreadySplit = row.getAttribute('data-maam-muse-narrow-split') === 'true';
+                    if (Math.abs(left.left - rect.left) > 4 || Math.abs(right.left - left.right) > 4) return;
+                    if ((!wasAlreadySplit && (left.width < rect.width * 0.72 || right.width > rect.width * 0.28)) ||
+                        right.right < rect.right - 4) return;
+
+                    row.setAttribute('data-maam-muse-narrow-split', 'true');
+                    children[0].setAttribute('data-maam-muse-narrow-pane', 'left');
+                    children[1].setAttribute('data-maam-muse-narrow-pane', 'right');
+                    markSolidPanelAncestors(row, viewportWidth, minHeight, activePanelNodes);
+                  });
+                  markedPanelNodes.forEach((node) => {
+                    if (!activePanelNodes.has(node)) {
+                      node.removeAttribute(panelSolidAttribute);
+                      markedPanelNodes.delete(node);
+                    }
+                  });
+                  activePanelNodes.forEach((node) => markedPanelNodes.add(node));
+                };
+                let scheduled = false;
+                const scheduleScan = () => {
+                  if (scheduled) return;
+                  scheduled = true;
+                  const run = () => { scheduled = false; scan(); };
+                  if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(run);
+                  else window.setTimeout(run, 0);
+                };
+                window.__maamMuseNarrowSplitScheduleScan = scheduleScan;
+                window.addEventListener('resize', scheduleScan, { passive: true });
+                document.addEventListener('DOMContentLoaded', scheduleScan, { once: true });
+                scheduleScan();
+              } catch (_) {}
+            })();
+        """
+
         private const val QUOTA_HOOK_INIT_SCRIPT = """
             (() => {
               try {
@@ -1426,6 +1591,9 @@ class AccountWebActivity : AppCompatActivity() {
                     uiHandler.removeCallbacks(runnable)
                     uiHandler.post(runnable)
                 }
+                if (spec.providerId == "muse") {
+                    view.evaluateJavascript(MUSE_NARROW_SPLIT_LAYOUT_INIT_SCRIPT, null)
+                }
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -1649,6 +1817,9 @@ class AccountWebActivity : AppCompatActivity() {
         wv.isFocusable = true
         wv.isFocusableInTouchMode = true
         mainInputEnabled = true
+        if (spec.providerId == "muse") {
+            wv.evaluateJavascript(MUSE_NARROW_SPLIT_LAYOUT_INIT_SCRIPT, null)
+        }
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) startIdentityProbeLoop(spec)
     }
 
@@ -1870,6 +2041,13 @@ class AccountWebActivity : AppCompatActivity() {
                             "https://app.hark.com",
                             "https://*.hark.com",
                         ),
+                    )
+                }
+                runCatching {
+                    WebViewCompat.addDocumentStartJavaScript(
+                        wv,
+                        MUSE_NARROW_SPLIT_LAYOUT_INIT_SCRIPT,
+                        setOf("https://muse.ai", "https://*.muse.ai"),
                     )
                 }
             }
