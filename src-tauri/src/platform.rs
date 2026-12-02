@@ -35,7 +35,7 @@ pub fn current_platform_name() -> &'static str {
 pub fn open_external_browser(url: &str) -> Result<(), String> {
   let clean = url.trim();
   if clean.is_empty() {
-    return Err("目标链接为空".to_string());
+    return Err("Target URL is empty".to_string());
   }
   #[cfg(target_os = "macos")]
   {
@@ -62,9 +62,9 @@ pub fn open_external_browser(url: &str) -> Result<(), String> {
         }
         let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
         return Err(if err.is_empty() {
-          format!("打开系统浏览器失败 (exit {})", o.status)
+          format!("Failed to open the system browser (exit {})", o.status)
         } else {
-          format!("打开系统浏览器失败: {err}")
+          format!("Failed to open the system browser: {err}")
         });
       }
       Err(_) => {}
@@ -487,6 +487,7 @@ fn unescape_template_braces(s: &str) -> String {
     .replace("%7b", "{")
     .replace("%7D", "}")
     .replace("%7d", "}")
+}
 
 #[allow(dead_code)]
 pub fn format_account_proxy(proxy: &url::Url) -> String {
@@ -1474,11 +1475,11 @@ pub async fn write_macos_cookies_to_store(
     .run_on_main_thread(move || {
       let identifier = NSString::from_str(&uuid.to_string());
       let Some(identifier) = NSUUID::initWithUUIDString(NSUUID::alloc(), &identifier) else {
-        let _ = sender.send(Err("账号资料标识无效".to_string()));
+        let _ = sender.send(Err("Invalid account profile identifier".to_string()));
         return;
       };
       let Some(main_thread) = MainThreadMarker::new() else {
-        let _ = sender.send(Err("写入账号 Cookie 失败".to_string()));
+        let _ = sender.send(Err("Failed to write account Cookie".to_string()));
         return;
       };
       let store = unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&identifier, main_thread) };
@@ -1538,7 +1539,7 @@ pub async fn write_macos_cookies_to_store(
       }
 
       if ns_cookies.is_empty() {
-        let _ = sender.send(Err("未能构造有效的 macOS Cookie，请检查粘贴格式".to_string()));
+        let _ = sender.send(Err("Could not parse valid macOS Cookies; check the pasted format".to_string()));
         return;
       }
 
@@ -1566,8 +1567,8 @@ pub async fn write_macos_cookies_to_store(
       });
       unsafe { cookie_store.getAllCookies(&set_all_cb) };
     })
-    .map_err(|_| "写入账号 Cookie 失败".to_string())?;
-  receiver.await.map_err(|_| "写入账号 Cookie 中断".to_string())?
+    .map_err(|_| "Failed to write account Cookie".to_string())?;
+  receiver.await.map_err(|_| "Writing account Cookie was interrupted".to_string())?
 }
 
 #[cfg(target_os = "macos")]
@@ -2149,7 +2150,6 @@ fn is_provider_identity_email(email: &str) -> bool {
   let lower = email.to_ascii_lowercase();
   lower.ends_with("@muse.ai")
     || lower.ends_with("@mail.muse.ai")
-    || lower.ends_with("@hark.com")
     || lower.ends_with("@cue.im")
     || lower.ends_with("@manus.im")
     || lower.ends_with("@meta.com")
@@ -2467,8 +2467,6 @@ pub async fn delete_desktop_profile(
 #[cfg(desktop)]
 static CUE_CALLBACK_SERVER_ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
 
-#[cfg(desktop)]
-static HARK_CALLBACK_SERVER_ONCE: tokio::sync::OnceCell<u16> = tokio::sync::OnceCell::const_new();
 
 #[cfg(desktop)]
 fn cue_callback_port_file(app_data_dir: &Path) -> std::path::PathBuf {
@@ -2617,18 +2615,18 @@ fn ensure_cue_callback_scheme_registered(app_data_dir: &Path) -> Result<(), Stri
     .arg("-e")
     .arg(script)
     .output()
-    .map_err(|e| format!("初始化 Cue 回调组件失败: {e}"))?;
+    .map_err(|e| format!("Failed to initialize Cue callback component: {e}"))?;
   if !out.status.success() {
     let err = String::from_utf8_lossy(&out.stderr);
-    return Err(format!("编译 Cue 回调组件失败: {}", err.trim()));
+    return Err(format!("Failed to compile Cue callback component: {}", err.trim()));
   }
 
   let url_types_json =
     r#"[{"CFBundleURLName":"Cue Auth Callback","CFBundleURLSchemes":["cuedev"]}]"#;
   let plutil_args: [&[&str]; 5] = [
     &["-replace", "CFBundleIdentifier", "-string", "com.ldjx.accountmanager.cue-relay"],
-    &["-replace", "CFBundleName", "-string", "叠号"],
-    &["-replace", "CFBundleDisplayName", "-string", "叠号"],
+    &["-replace", "CFBundleName", "-string", "Account Manager"],
+    &["-replace", "CFBundleDisplayName", "-string", "Account Manager"],
     &["-replace", "LSUIElement", "-bool", "true"],
     &["-replace", "CFBundleURLTypes", "-json", url_types_json],
   ];
@@ -2637,10 +2635,10 @@ fn ensure_cue_callback_scheme_registered(app_data_dir: &Path) -> Result<(), Stri
       .args(args)
       .arg(&plist_path)
       .output()
-      .map_err(|e| format!("配置 Cue 回调 Info.plist 失败: {e}"))?;
+      .map_err(|e| format!("Failed to configure Cue callback Info.plist: {e}"))?;
     if !res.status.success() {
       let err = String::from_utf8_lossy(&res.stderr);
-      return Err(format!("更新 Cue 回调 Info.plist 失败: {}", err.trim()));
+      return Err(format!("Failed to update Cue callback Info.plist: {}", err.trim()));
     }
   }
 
@@ -2648,20 +2646,20 @@ fn ensure_cue_callback_scheme_registered(app_data_dir: &Path) -> Result<(), Stri
     .args(["--force", "--deep", "--sign", "-"])
     .arg(&relay_app)
     .output()
-    .map_err(|e| format!("签名 Cue 回调组件失败: {e}"))?;
+    .map_err(|e| format!("Failed to sign Cue callback component: {e}"))?;
   if !sign.status.success() {
     let err = String::from_utf8_lossy(&sign.stderr);
-    return Err(format!("签名 Cue 回调组件失败: {}", err.trim()));
+    return Err(format!("Failed to sign Cue callback component: {}", err.trim()));
   }
 
   let reg = std::process::Command::new(lsreg)
     .args(["-R", "-f"])
     .arg(&relay_app)
     .output()
-    .map_err(|e| format!("注册 Cue 回调协议失败: {e}"))?;
+    .map_err(|e| format!("Failed to register Cue callback protocol: {e}"))?;
   if !reg.status.success() {
     let err = String::from_utf8_lossy(&reg.stderr);
-    return Err(format!("注册 cuedev:// 协议失败: {}", err.trim()));
+    return Err(format!("Failed to register cuedev:// protocol: {}", err.trim()));
   }
 
   let _ = std::fs::create_dir_all(relay_app.join("Contents/Resources"));
@@ -2674,7 +2672,7 @@ fn ensure_cue_callback_scheme_registered(_app_data_dir: &Path) -> Result<(), Str
   use std::os::windows::process::CommandExt;
 
   const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-  let exe = std::env::current_exe().map_err(|e| format!("获取当前程序路径失败: {e}"))?;
+  let exe = std::env::current_exe().map_err(|e| format!("Failed to get the current application path: {e}"))?;
   let cmd_val = format!("\"{}\" --cue-callback \"%1\"", exe.display());
 
   let cmds: [&[&str]; 3] = [
@@ -2687,10 +2685,10 @@ fn ensure_cue_callback_scheme_registered(_app_data_dir: &Path) -> Result<(), Str
       .creation_flags(CREATE_NO_WINDOW)
       .args(args)
       .output()
-      .map_err(|e| format!("注册 Windows 协议处理器失败: {e}"))?;
+      .map_err(|e| format!("Failed to register the Windows protocol handler: {e}"))?;
     if !out.status.success() {
       let err = String::from_utf8_lossy(&out.stderr);
-      return Err(format!("写入 cuedev:// 注册表失败: {}", err.trim()));
+      return Err(format!("Failed to write cuedev:// registry entries: {}", err.trim()));
     }
   }
   Ok(())
@@ -2698,7 +2696,7 @@ fn ensure_cue_callback_scheme_registered(_app_data_dir: &Path) -> Result<(), Str
 
 #[cfg(all(desktop, not(any(target_os = "macos", windows))))]
 fn ensure_cue_callback_scheme_registered(_app_data_dir: &Path) -> Result<(), String> {
-  Err("当前桌面环境暂不支持自动回调，请点击「仅打开系统浏览器」后粘贴凭据".to_string())
+  Err("Automatic callbacks are not supported in this desktop environment. Click “Open system browser only,” then paste your credentials".to_string())
 }
 
 #[cfg(desktop)]
@@ -2739,14 +2737,14 @@ where
       let _ = std::fs::create_dir_all(&data_dir);
       let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
-        .map_err(|e| format!("启动 Cue 本地回调服务失败: {e}"))?;
+        .map_err(|e| format!("Failed to start the local Cue callback service: {e}"))?;
       let port = listener
         .local_addr()
-        .map_err(|e| format!("读取本地回调端口失败: {e}"))?
+        .map_err(|e| format!("Failed to read the local callback port: {e}"))?
         .port();
       let port_file = cue_callback_port_file(&data_dir);
       std::fs::write(&port_file, port.to_string())
-        .map_err(|e| format!("写入回调端口失败: {e}"))?;
+        .map_err(|e| format!("Failed to write the callback port: {e}"))?;
       let _ = std::fs::write(cue_callback_pid_file(&data_dir), std::process::id().to_string());
       #[cfg(target_os = "macos")]
       {
@@ -2797,174 +2795,6 @@ where
     .map(|_| ())
 }
 
-#[cfg(desktop)]
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct HarkOAuthCallbackPayload {
-  pub nonce: Option<String>,
-  pub code: Option<String>,
-  pub region: Option<String>,
-  pub cookie: Option<String>,
-  pub error: Option<String>,
-}
-
-#[cfg(desktop)]
-pub fn parse_hark_callback_request(raw_http: &str) -> Option<(bool, HarkOAuthCallbackPayload)> {
-  let (head, body) = raw_http
-    .split_once("\r\n\r\n")
-    .or_else(|| raw_http.split_once("\n\n"))
-    .unwrap_or((raw_http, ""));
-  let first_line = head.lines().next()?.trim();
-  let mut parts = first_line.split_whitespace();
-  let method = parts.next()?;
-  let target = parts.next()?;
-  if method.eq_ignore_ascii_case("OPTIONS") {
-    return Some((true, HarkOAuthCallbackPayload::default()));
-  }
-  if !method.eq_ignore_ascii_case("GET") && !method.eq_ignore_ascii_case("POST") {
-    return None;
-  }
-
-  let mut payload = HarkOAuthCallbackPayload::default();
-  if let Ok(parsed) = url::Url::parse(&format!("http://127.0.0.1{target}")) {
-    for (k, v) in parsed.query_pairs() {
-      let val = v.trim();
-      if val.is_empty() {
-        continue;
-      }
-      match k.as_ref() {
-        "nonce" => payload.nonce = Some(val.to_string()),
-        "code" => payload.code = Some(val.to_string()),
-        "region" | "hark_region" => payload.region = Some(val.to_string()),
-        "cookie" => payload.cookie = Some(val.to_string()),
-        "error" | "error_description" if payload.error.is_none() => {
-          payload.error = Some(val.to_string())
-        }
-        _ => {}
-      }
-    }
-  }
-
-  let trimmed_body = body.trim();
-  if method.eq_ignore_ascii_case("POST") && !trimmed_body.is_empty() {
-    if trimmed_body.starts_with('{') {
-      if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed_body) {
-        if payload.nonce.is_none() {
-          payload.nonce = val.get("nonce").and_then(|v| v.as_str()).map(ToString::to_string);
-        }
-        if payload.code.is_none() {
-          payload.code = val.get("code").and_then(|v| v.as_str()).map(ToString::to_string);
-        }
-        if payload.region.is_none() {
-          payload.region = val
-            .get("region")
-            .or_else(|| val.get("hark_region"))
-            .and_then(|v| v.as_str())
-            .map(ToString::to_string);
-        }
-        if payload.cookie.is_none() {
-          payload.cookie = val.get("cookie").and_then(|v| v.as_str()).map(ToString::to_string);
-        }
-        if payload.error.is_none() {
-          payload.error = val
-            .get("error")
-            .or_else(|| val.get("error_description"))
-            .and_then(|v| v.as_str())
-            .map(ToString::to_string);
-        }
-      }
-    } else {
-      for (k, v) in url::form_urlencoded::parse(trimmed_body.as_bytes()) {
-        let val = v.trim();
-        if val.is_empty() {
-          continue;
-        }
-        match k.as_ref() {
-          "nonce" if payload.nonce.is_none() => payload.nonce = Some(val.to_string()),
-          "code" if payload.code.is_none() => payload.code = Some(val.to_string()),
-          "region" | "hark_region" if payload.region.is_none() => {
-            payload.region = Some(val.to_string())
-          }
-          "cookie" if payload.cookie.is_none() => payload.cookie = Some(val.to_string()),
-          "error" | "error_description" if payload.error.is_none() => {
-            payload.error = Some(val.to_string())
-          }
-          _ => {}
-        }
-      }
-    }
-  }
-
-  if payload.code.is_none() && payload.cookie.is_none() && payload.error.is_none() {
-    return None;
-  }
-  Some((false, payload))
-}
-
-#[cfg(desktop)]
-pub async fn ensure_hark_callback_listener<F, Fut>(on_callback: F) -> Result<u16, String>
-where
-  F: Fn(HarkOAuthCallbackPayload) -> Fut + Send + Sync + 'static,
-  Fut: std::future::Future<Output = ()> + Send + 'static,
-{
-  use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-  let callback_handler = std::sync::Arc::new(on_callback);
-  HARK_CALLBACK_SERVER_ONCE
-    .get_or_try_init(|| async move {
-      let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .map_err(|e| format!("启动 Hark 本地回调服务失败: {e}"))?;
-      let port = listener
-        .local_addr()
-        .map_err(|e| format!("读取 Hark 本地回调端口失败: {e}"))?
-        .port();
-      tauri::async_runtime::spawn(async move {
-        loop {
-          let Ok((mut socket, _)) = listener.accept().await else {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            continue;
-          };
-          let handler = callback_handler.clone();
-          tauri::async_runtime::spawn(async move {
-            let mut buf = [0u8; 16384];
-            let n = socket.read(&mut buf).await.unwrap_or(0);
-            if n == 0 {
-              return;
-            }
-            let req_text = String::from_utf8_lossy(&buf[..n]);
-            let Some((is_preflight, payload)) = parse_hark_callback_request(&req_text) else {
-              let _ = socket
-                .write_all(
-                  b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                )
-                .await;
-              return;
-            };
-            if is_preflight {
-              let _ = socket
-                .write_all(
-                  b"HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nConnection: close\r\n\r\n",
-                )
-                .await;
-              return;
-            }
-            let body_html = "<!doctype html><html><head><meta charset=\"utf-8\"><title>叠号</title></head><body style=\"font-family:-apple-system,BlinkMacSystemFont,sans-serif;text-align:center;padding:64px 20px;color:#111\"><h3>Hark 授权已完成</h3><p style=\"color:#666\">正在返回「叠号」，您可以关闭此页面。</p><script>setTimeout(function(){window.close()},500)</script></body></html>";
-            let resp = format!(
-              "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-              body_html.len(),
-              body_html
-            );
-            let _ = socket.write_all(resp.as_bytes()).await;
-            handler(payload).await;
-          });
-        }
-      });
-      Ok(port)
-    })
-    .await
-    .copied()
-}
-
 #[cfg(target_os = "macos")]
 #[allow(dead_code)]
 pub async fn authenticate_macos_web_session(
@@ -3010,19 +2840,19 @@ pub async fn authenticate_macos_web_session(
     .run_on_main_thread(move || {
       let Some(mtm) = MainThreadMarker::new() else {
         if let Some(s) = tx_cell.lock().unwrap().take() {
-          let _ = s.send(Err("当前不在 macOS 主线程".to_string()));
+          let _ = s.send(Err("Not on the macOS main thread".to_string()));
         }
         return;
       };
       let Some(nsurl_cls) = AnyClass::get(c"NSURL") else {
         if let Some(s) = tx_cell.lock().unwrap().take() {
-          let _ = s.send(Err("无法加载 NSURL".to_string()));
+          let _ = s.send(Err("Could not load NSURL".to_string()));
         }
         return;
       };
       let Some(auth_cls) = AnyClass::get(c"ASWebAuthenticationSession") else {
         if let Some(s) = tx_cell.lock().unwrap().take() {
-          let _ = s.send(Err("系统不支持 ASWebAuthenticationSession".to_string()));
+          let _ = s.send(Err("The system does not support ASWebAuthenticationSession".to_string()));
         }
         return;
       };
@@ -3031,7 +2861,7 @@ pub async fn authenticate_macos_web_session(
         unsafe { msg_send![nsurl_cls, URLWithString: &*ns_url_str] };
       let Some(ns_url) = ns_url else {
         if let Some(s) = tx_cell.lock().unwrap().take() {
-          let _ = s.send(Err("Cue 登录地址无效".to_string()));
+          let _ = s.send(Err("Invalid Cue sign-in URL".to_string()));
         }
         return;
       };
@@ -3044,7 +2874,7 @@ pub async fn authenticate_macos_web_session(
         .unwrap_or(0);
       if win_ptr == 0 {
         if let Some(s) = tx_cell.lock().unwrap().take() {
-          let _ = s.send(Err("无法定位主窗口以展示系统授权弹窗".to_string()));
+          let _ = s.send(Err("Could not locate the main window to show the system authorization dialog".to_string()));
         }
         return;
       }
@@ -3065,13 +2895,13 @@ pub async fn authenticate_macos_web_session(
         } else if !error.is_null() {
           let code: isize = unsafe { (&*error).code() };
           if code == 1 {
-            Err("已取消 Cue 系统浏览器登录".to_string())
+            Err("Cue system browser sign-in was canceled".to_string())
           } else {
             let desc = unsafe { (&*error).localizedDescription().to_string() };
-            Err(format!("系统浏览器登录失败: {desc}"))
+            Err(format!("System browser sign-in failed: {desc}"))
           }
         } else {
-          Err("未收到 Cue 登录回调".to_string())
+          Err("No Cue sign-in callback received".to_string())
         };
 
         if let Some(s) = tx_inner.lock().unwrap().take() {
@@ -3107,7 +2937,7 @@ pub async fn authenticate_macos_web_session(
       };
       let Some(session) = (unsafe { Retained::from_raw(raw_sess_init) }) else {
         if let Some(s) = tx_cell.lock().unwrap().take() {
-          let _ = s.send(Err("初始化系统认证会话失败".to_string()));
+          let _ = s.send(Err("Failed to initialize the system authentication session".to_string()));
         }
         return;
       };
@@ -3138,13 +2968,13 @@ pub async fn authenticate_macos_web_session(
           }
         }
         if let Some(s) = tx_cell.lock().unwrap().take() {
-          let _ = s.send(Err("无法拉起 macOS 系统登录窗".to_string()));
+          let _ = s.send(Err("Could not open the macOS system sign-in window".to_string()));
         }
       }
     })
-    .map_err(|e| format!("调度系统浏览器登录失败: {e}"))?;
+    .map_err(|e| format!("Failed to schedule system browser sign-in: {e}"))?;
 
-  rx.await.map_err(|_| "系统浏览器登录被中断".to_string())?
+  rx.await.map_err(|_| "System browser sign-in was interrupted".to_string())?
 }
 
 #[cfg(windows)]
@@ -3320,11 +3150,6 @@ pub async fn test_account_proxy(target_url: &str, raw_proxy: &str) -> Result<Pro
   }
 }
 
-#[cfg(not(desktop))]
-#[allow(dead_code)]
-pub async fn test_account_proxy(_target_url: &str, _raw_proxy: &str) -> Result<ProxyTestResult, String> {
-  Err("Proxy testing is not supported on this platform".to_string())
-}
 #[cfg(mobile)]
 pub use tauri_plugin_account_session as mobile;
 
@@ -3369,11 +3194,11 @@ mod tests {
     assert_eq!(
       resolve_proxy_url_template(
         "socks5://{provider}.{short_uuid}:tok@127.0.0.1:2260",
-        "hark",
+        "providerx",
         "1234abcd-0000-0000-0000-000000000000",
         Some("test_01"),
       ),
-      "socks5://hark.1234abcd:tok@127.0.0.1:2260"
+      "socks5://providerx.1234abcd:tok@127.0.0.1:2260"
     );
 
     for invalid in [
@@ -3669,28 +3494,5 @@ mod tests {
     );
   }
 
-  #[cfg(desktop)]
-  #[test]
-  fn parse_hark_callback_request_supports_get_post_and_options() {
-    let (pre, _) = parse_hark_callback_request("OPTIONS / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
-    assert!(pre);
 
-    let (pre2, p_get) = parse_hark_callback_request(
-      "GET /callback?code=c_123&nonce=pkce.abc&region=us HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
-    )
-    .unwrap();
-    assert!(!pre2);
-    assert_eq!(p_get.code.as_deref(), Some("c_123"));
-    assert_eq!(p_get.nonce.as_deref(), Some("pkce.abc"));
-    assert_eq!(p_get.region.as_deref(), Some("us"));
-
-    let (pre3, p_post) = parse_hark_callback_request(
-      "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n\r\n{\"code\":\"c_456\",\"nonce\":\"pkce.def\",\"hark_region\":\"eu\"}",
-    )
-    .unwrap();
-    assert!(!pre3);
-    assert_eq!(p_post.code.as_deref(), Some("c_456"));
-    assert_eq!(p_post.nonce.as_deref(), Some("pkce.def"));
-    assert_eq!(p_post.region.as_deref(), Some("eu"));
-  }
 }

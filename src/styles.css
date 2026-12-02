@@ -597,16 +597,10 @@ body,
   color: #0064e0;
 }
 
-.avatar.hark {
-  background: #eef2ff;
-  color: #4338ca;
-}
-
 .avatar.cue {
   background: #f0fdf4;
   color: #15803d;
 }
-
 .avatar.pending-identity {
   background: #f1f5f9;
   color: #64748b;
@@ -1619,8 +1613,8 @@ body,
 
 .mobile-shell .group-header-actions {
   width: 100%;
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  overflow-x: visible;
   scrollbar-width: none;
   gap: 6px;
   padding-bottom: 1px;
@@ -1643,16 +1637,17 @@ body,
 }
 
 .mobile-shell .group-member-bar {
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  overflow-x: visible;
   scrollbar-width: none;
   gap: 6px;
   margin-top: 4px;
 }
 
 .mobile-shell .member-category-group {
-  flex-wrap: nowrap;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  flex-shrink: 1;
+  max-width: 100%;
   padding: 2px 6px 2px 3px;
   border-radius: 999px;
 }
@@ -1698,6 +1693,23 @@ body,
   border-radius: 15px;
 }
 
+.mobile-shell .group-bubble.assistant .group-save-ctx-wrap,
+.mobile-shell .group-bubble.user .group-save-ctx-wrap {
+  position: static;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 6px 0 0 auto;
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
 .mobile-shell .cue-direct-modal .group-msg-name {
   display: none;
 }
@@ -1708,8 +1720,8 @@ body,
 }
 
 .mobile-shell .group-workflow-bar {
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  overflow-x: visible;
   scrollbar-width: none;
   gap: 6px;
   padding: 0;
@@ -1717,21 +1729,23 @@ body,
 
 .mobile-shell .workflow-mode-group,
 .mobile-shell .workflow-hops-group {
-  flex-wrap: nowrap;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 .mobile-shell .group-target-chips.grouped {
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  overflow-x: visible;
   scrollbar-width: none;
   gap: 6px;
 }
 
 .mobile-shell .target-category-group,
 .mobile-shell .target-category-items {
-  flex-wrap: nowrap;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 .mobile-shell .group-target-chip {
@@ -2528,11 +2542,6 @@ body,
 :root[data-theme="dark"] .avatar.muse {
   background: rgba(59, 130, 246, 0.2);
   color: #60a5fa;
-}
-
-:root[data-theme="dark"] .avatar.hark {
-  background: rgba(99, 102, 241, 0.22);
-  color: #a5b4fc;
 }
 
 :root[data-theme="dark"] .avatar.cue {
@@ -5667,6 +5676,10 @@ body,
   border-bottom: 1px solid var(--border);
 }
 
+.im-chat-list.has-group-cards {
+  background: var(--stage-bg);
+}
+
 .im-chat-row {
   display: flex;
   align-items: center;
@@ -5687,6 +5700,12 @@ body,
 
 .im-chat-row.active {
   background: var(--card-active);
+}
+
+.im-chat-row.im-group-chat-row {
+  margin: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
 }
 
 .im-chat-main {

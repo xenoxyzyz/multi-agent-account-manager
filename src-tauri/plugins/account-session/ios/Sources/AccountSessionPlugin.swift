@@ -530,17 +530,17 @@ public class AccountSessionPlugin: Plugin {
     do {
       let args = try invoke.parseArgs(AuthenticateWebSessionArgs.self)
       guard let url = URL(string: args.url), url.scheme?.lowercased() == "https" else {
-        invoke.reject("无效的认证地址")
+        invoke.reject("Invalid authentication URL")
         return
       }
       let scheme = args.callbackScheme.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !scheme.isEmpty else {
-        invoke.reject("无效的回调 Scheme")
+        invoke.reject("Invalid callback scheme")
         return
       }
       DispatchQueue.main.async { [weak self] in
         guard let self = self else {
-          invoke.reject("插件已释放")
+          invoke.reject("The plugin is no longer available")
           return
         }
         let anchorWindow = UIApplication.shared.connectedScenes
@@ -567,10 +567,10 @@ public class AccountSessionPlugin: Plugin {
           if let nsErr = error as NSError?,
              nsErr.domain == ASWebAuthenticationSessionErrorDomain,
              nsErr.code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
-            invoke.reject("已取消 Cue 系统浏览器登录")
+            invoke.reject("Cue system browser sign-in was canceled")
             return
           }
-          invoke.reject("系统浏览器登录失败: \(error?.localizedDescription ?? "未知错误")")
+          invoke.reject("System browser sign-in failed: \(error?.localizedDescription ?? "Unknown error")")
         }
         session.presentationContextProvider = anchor
         session.prefersEphemeralWebBrowserSession = args.ephemeral ?? true
@@ -579,11 +579,11 @@ public class AccountSessionPlugin: Plugin {
         if !session.start() {
           self.activeAuthSession = nil
           self.activeAuthAnchor = nil
-          invoke.reject("无法拉起 iOS 系统登录窗")
+          invoke.reject("Unable to open the iOS system sign-in window")
         }
       }
     } catch {
-      invoke.reject("解析系统认证参数失败")
+      invoke.reject("Failed to parse system authentication parameters")
     }
   }
 

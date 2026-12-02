@@ -693,8 +693,6 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
             self.staleResetDone = true
             if spec.providerId == "muse", let logoutUrl = URL(string: "https://muse.ai/api/logout") {
               self.mainWebView?.load(URLRequest(url: logoutUrl))
-            } else if spec.providerId == "hark", let loginUrl = URL(string: "https://app.hark.com/login") {
-              self.mainWebView?.load(URLRequest(url: loginUrl))
             } else if spec.providerId == "cue", let loginUrl = URL(string: "https://cue.im/login?from=desktop&type=signIn&desktopAgents=1&redirectUrl=https%3A%2F%2Fcue.im%2Flogin-success%3FdesktopAgents%3D1%26agentsScheme%3Dcue") {
               self.mainWebView?.load(URLRequest(url: loginUrl))
             }
@@ -730,7 +728,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     if (window.__maamNetHooked) return;
     window.__maamNetHooked = true;
     const initHost = (location.hostname || '').toLowerCase();
-    const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai') || initHost === 'app.hark.com' || initHost.endsWith('.hark.com') || initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im');
+    const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai') || initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im');
     const authCheck = window.__maamAuthCheck || { status: 'unknown', checkedAt: 0, inflight: false };
     window.__maamAuthCheck = authCheck;
     const markAuthInvalid = () => {
@@ -761,59 +759,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       const rem = typeof detail.planUsedPercent === 'number' ? Math.max(0, Math.min(100, 100 - detail.planUsedPercent)) : null;
       setQuota(detail.planValue || detail.planLabel, rem);
     };
-    const formatHarkReset = (iso) => {
-      if (!iso || typeof iso !== 'string') return null;
-      const d = new Date(iso);
-      if (Number.isNaN(d.getTime())) return null;
-      const pad = (n) => String(n).padStart(2, '0');
-      const hhmm = pad(d.getHours()) + ':' + pad(d.getMinutes());
-      const now = new Date();
-      const diffDays = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86400000);
-      if (diffDays === 0) return 'Today ' + hhmm + ' reset';
-      if (diffDays === 1) return 'Tomorrow ' + hhmm + ' reset';
-      return (d.getMonth() + 1) + '-' + d.getDate() + ' ' + hhmm + ' reset';
-    };
-    const mapHarkSub = (node) => {
-      if (!(location.hostname || '').toLowerCase().endsWith('hark.com')) return null;
-      if (!node || typeof node !== 'object') return null;
-      const meters = (node.meters && typeof node.meters === 'object' ? (node.meters.harkTokens || node.meters) : null)
-        || (node.harkTokens && typeof node.harkTokens === 'object' ? node.harkTokens : null)
-        || (('dailyLimit' in node || 'poolLimit' in node) ? node : null);
-      if (meters && typeof meters === 'object' && (typeof meters.dailyLimit === 'number' || typeof meters.poolLimit === 'number')) {
-        const rawPlan = (node.plan && node.plan.name) || node.planName || (typeof node.plan === 'string' ? node.plan : '') || '';
-        const shortPlan = String(rawPlan).replace(/^hark\s+/i, '').trim();
-        const hasDaily = typeof meters.dailyLimit === 'number' && meters.dailyLimit > 0 && typeof meters.dailyUsed === 'number';
-        const hasMonthly = typeof meters.poolLimit === 'number' && meters.poolLimit > 0 && typeof meters.poolUsed === 'number';
-        if (hasDaily || hasMonthly) {
-          const dailyPct = hasDaily ? Math.max(0, Math.min(100, Math.round((meters.dailyUsed / meters.dailyLimit) * 100))) : null;
-          const monthlyPct = hasMonthly ? Math.max(0, Math.min(100, Math.round((meters.poolUsed / meters.poolLimit) * 100))) : null;
-          if (hasDaily) {
-            return {
-              planLabel: shortPlan ? (shortPlan + ' · Daily') : 'Daily Limit',
-              planValue: 'Used ' + dailyPct + '%',
-              planSubtext: formatHarkReset(meters.dailyResetsAt),
-              planUsedPercent: dailyPct,
-              extraLabel: hasMonthly ? 'Monthly Limit' : null,
-              extraValue: hasMonthly ? ('Used ' + monthlyPct + '%') : null,
-              extraSubtext: hasMonthly ? formatHarkReset(meters.poolResetsAt) : null,
-              extraUsedPercent: monthlyPct
-            };
-          }
-          return {
-            planLabel: shortPlan ? (shortPlan + ' · Monthly') : 'Monthly Limit',
-            planValue: 'Used ' + monthlyPct + '%',
-            planSubtext: formatHarkReset(meters.poolResetsAt),
-            planUsedPercent: monthlyPct,
-            extraLabel: null, extraValue: null, extraSubtext: null, extraUsedPercent: null
-          };
-        }
-      }
-      return null;
-    };
     const mapSub = (node) => {
       if (!node || typeof node !== 'object') return null;
-      const harkRes = mapHarkSub(node);
-      if (harkRes) return harkRes;
       const s = (node.subscription && typeof node.subscription === 'object' && node.subscription.usage) ? node.subscription : node;
       const u = s.usage;
       if (!u || typeof u !== 'object') return null;
@@ -877,7 +824,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     };
     const inspectText = (txt) => {
       if (typeof txt !== 'string' || txt.length < 2 || txt.length > 400000) return;
-      if (!/percent_used|percentUsed|quota_status|quotaStatus|usage_row_value_label|usageRowValueLabel|email|credits|billing|subscription|harkTokens|dailyLimit|poolLimit|meters/i.test(txt)) return;
+      if (!/percent_used|percentUsed|quota_status|quotaStatus|usage_row_value_label|usageRowValueLabel|email|credits|billing|subscription/i.test(txt)) return;
       try { inspectNode(JSON.parse(txt), 0, false); return; } catch (_) {}
       const lines = txt.split('\n');
       for (let i = 0; i < lines.length && i < 200; i++) {
@@ -924,10 +871,6 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
             if (r2 && (r2.status === 401 || r2.status === 403)) { markAuthInvalid(); return; }
             if (r2 && r2.ok) { markAuthOk(); return; }
           }
-        } else if (initHost.endsWith('hark.com')) {
-          const r = await origFetch.call(window, '/api/profile', { credentials: 'include', cache: 'no-store' });
-          if (r && r.status === 401) { markAuthInvalid(); return; }
-          if (r && r.ok) { r.clone().text().then(inspectText).catch(() => {}); markAuthOk(); return; }
         } else if (initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im')) {
           const mTok = (document.cookie || '').match(/(?:^|;\s*)(?:cue_session_id|session_id)=([^;]+)/);
           const tok = mTok ? decodeURIComponent(mTok[1]).trim() : '';
@@ -989,7 +932,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     const host = (location.hostname || '').toLowerCase();
     const path = (location.pathname || '').toLowerCase();
     const isMetaCenter = host === 'accountscenter.meta.com';
-    const isPrimary = host === 'muse.ai' || host.endsWith('.muse.ai') || host === 'app.hark.com' || host.endsWith('.hark.com') || host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im');
+    const isPrimary = host === 'muse.ai' || host.endsWith('.muse.ai') || host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im');
     const isExtLogin = host === 'meta.com' || host.endsWith('.meta.com') || host === 'facebook.com' || host.endsWith('.facebook.com') || host === 'appleid.apple.com';
     const loginInputs = document.querySelectorAll('input[type="email"], input[type="password"], input[type="tel"], input[autocomplete="one-time-code"], input[autocomplete*="email" i], input[inputmode="email"], input[inputmode="numeric"], input[name*="email" i], input[name*="phone" i], input[name*="code" i], input[name*="otp" i], input[id*="email" i], input[id*="code" i], input[id*="otp" i], input[maxlength="1"], input[maxlength="6"], input[placeholder*="邮箱"], input[placeholder*="手机"], input[placeholder*="验证码"], input[placeholder*="email" i], input[placeholder*="phone" i], input[placeholder*="code" i], input[aria-label*="邮箱"], input[aria-label*="验证码"], input[aria-label*="email" i], input[aria-label*="code" i]');
     const hasLoginInput = Array.from(loginInputs).some((i) => !i.disabled && !i.readOnly && i.getBoundingClientRect().width > 20);
@@ -998,7 +941,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     const hasComposer = Array.from(document.querySelectorAll('textarea, [contenteditable="true"]')).some((el) => !el.disabled && !el.readOnly && el.getBoundingClientRect().width > 100);
     const bodyText = (document.body && document.body.innerText) || '';
     const bad = /^(support|privacy|help|legal|press|noreply|no-reply|info|security|contact|abuse|feedback|sales|terms|hello|team|admin)@/i;
-    const providerMail = /@(?:[a-z0-9-]+\.)?(?:muse\.ai|hark\.com|cue\.im|manus\.im|meta\.com|facebook\.com)$/i;
+    const providerMail = /@(?:[a-z0-9-]+\.)?(?:muse\.ai|cue\.im|manus\.im|meta\.com|facebook\.com)$/i;
     const re = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
     if (isExtLogin) {
       if (isMetaCenter && document.readyState !== 'loading') {

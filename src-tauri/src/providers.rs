@@ -10,10 +10,6 @@ impl ProviderId {
     Self("muse".to_string())
   }
 
-  pub fn hark() -> Self {
-    Self("hark".to_string())
-  }
-
   pub fn cue() -> Self {
     Self("cue".to_string())
   }
@@ -34,10 +30,6 @@ impl ProviderId {
     self.0 == "muse"
   }
 
-  pub fn is_hark(&self) -> bool {
-    self.0 == "hark"
-  }
-
   pub fn is_cue(&self) -> bool {
     self.0 == "cue"
   }
@@ -56,16 +48,30 @@ impl ProviderId {
   }
 
   pub fn is_builtin(&self) -> bool {
-    self.is_muse() || self.is_hark() || self.is_cue()
+    self.is_muse() || self.is_cue()
   }
 
   pub fn parse(value: &str) -> Option<Self> {
     let clean = value.trim().to_ascii_lowercase();
-    if clean == "muse" || clean == "hark" || clean == "cue" || clean == "api" || clean == "cli" {
+    if clean == "muse" || clean == "cue" || clean == "api" || clean == "cli" {
       Some(Self(clean))
     } else {
       None
     }
+  }
+
+  /// Decode identifiers from persisted data without re-enabling retired providers.
+  pub(crate) fn parse_stored(value: &str) -> Option<Self> {
+    Self::parse(value).or_else(|| {
+      value
+        .trim()
+        .eq_ignore_ascii_case("hark")
+        .then(|| Self("hark".to_string()))
+    })
+  }
+
+  pub(crate) fn is_retired_legacy(&self) -> bool {
+    self.0 == "hark"
   }
 }
 
@@ -125,37 +131,11 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
     },
     ProviderSpec {
       info: ProviderInfo {
-        id: ProviderId::hark(),
-        name: "Hark".to_string(),
-        short_name: "Hark".to_string(),
-        enabled: true,
-        status_text: "Enabled".to_string(),
-        entry_url: "https://app.hark.com/".to_string(),
-        homepage_url: "https://hark.com/".to_string(),
-        callback_origins: vec![
-          "https://app.hark.com".to_string(),
-          "https://hark.com".to_string(),
-        ],
-        verified_methods: vec![
-          "email".to_string(),
-          "phone".to_string(),
-          "apple".to_string(),
-        ],
-      },
-      allowed_hosts: vec![
-        "app.hark.com".to_string(),
-        "hark.com".to_string(),
-        "appleid.apple.com".to_string(),
-        "idmsa.apple.com".to_string(),
-      ],
-    },
-    ProviderSpec {
-      info: ProviderInfo {
         id: ProviderId::cue(),
         name: "Cue · Manus".to_string(),
         short_name: "Cue".to_string(),
         enabled: true,
-        status_text: "已启用".to_string(),
+        status_text: "Enabled".to_string(),
         entry_url: "https://cue.im/login?from=desktop&type=signIn&desktopAgents=1&redirectUrl=https%3A%2F%2Fcue.im%2Flogin-success%3FdesktopAgents%3D1%26agentsScheme%3Dcuedev".to_string(),
         homepage_url: "https://cue.im/".to_string(),
         callback_origins: vec![

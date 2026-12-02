@@ -373,7 +373,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                     }
                 }
                 if (pairs.isEmpty()) {
-                    invoke.reject("未生成可写入 Android 容器的 Cookie，请检查格式")
+                    invoke.reject("No cookies could be prepared for the Android container. Check the format.")
                     return@runOnUiThread
                 }
                 RecentAccountPages.discardProfile(args.uuid)

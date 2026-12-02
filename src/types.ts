@@ -256,7 +256,6 @@ export interface ManagerSnapshot {
   proxyPools?: ProxyPool[];
   accountErrors?: AccountPageError[];
   cueBrowserWaitingUuid?: string | null;
-  harkBrowserWaitingUuid?: string | null;
   officialRelayUrl?: string | null;
   protocolCaptureEnabled?: boolean;
 }

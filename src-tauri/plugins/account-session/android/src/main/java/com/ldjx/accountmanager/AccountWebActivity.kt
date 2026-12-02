@@ -159,7 +159,12 @@ class AccountWebActivity : AppCompatActivity() {
               try {
                 const host = (location.hostname || '').toLowerCase();
                 if ((host !== 'muse.ai' && !host.endsWith('.muse.ai')) || window !== window.top) return;
-                if (window.__maamMuseNarrowSplitInstalled) return;
+                if (window.__maamMuseNarrowSplitInstalled) {
+                  if (typeof window.__maamMuseNarrowSplitScheduleScan === 'function') {
+                    window.__maamMuseNarrowSplitScheduleScan();
+                  }
+                  return;
+                }
                 window.__maamMuseNarrowSplitInstalled = true;
 
                 const styleId = '__maam_muse_narrow_split_style';
@@ -175,18 +180,26 @@ class AccountWebActivity : AppCompatActivity() {
                         opacity: 1 !important;
                         transition-property: transform, translate !important;
                       }
-                      [data-maam-muse-narrow-split="true"] > [data-maam-muse-narrow-pane="left"] {
-                        flex: 0 0 45% !important;
-                        width: 45% !important;
+                      [data-maam-muse-narrow-split="true"] {
+                        display: flex !important;
+                        flex-wrap: nowrap !important;
+                        width: 100% !important;
+                        max-width: 100% !important;
                         min-width: 0 !important;
-                        max-width: 45% !important;
+                        box-sizing: border-box !important;
+                      }
+                      [data-maam-muse-narrow-split="true"] > [data-maam-muse-narrow-pane="left"] {
+                        flex: 45 1 0% !important;
+                        width: auto !important;
+                        min-width: 0 !important;
+                        max-width: none !important;
                         box-sizing: border-box !important;
                       }
                       [data-maam-muse-narrow-split="true"] > [data-maam-muse-narrow-pane="right"] {
-                        flex: 0 0 55% !important;
-                        width: 55% !important;
+                        flex: 55 1 0% !important;
+                        width: auto !important;
                         min-width: 0 !important;
-                        max-width: 55% !important;
+                        max-width: none !important;
                         box-sizing: border-box !important;
                       }
                       [data-maam-muse-narrow-split="true"] > [data-maam-muse-narrow-pane] {
@@ -221,6 +234,8 @@ class AccountWebActivity : AppCompatActivity() {
                   parent.appendChild(style);
                 };
                 let observer = null;
+                let settleTimer = 0;
+                let settleScansRemaining = 0;
                 const panelSolidAttribute = 'data-maam-muse-process-panel-solid';
                 const markedPanelNodes = new Set();
 
@@ -258,12 +273,12 @@ class AccountWebActivity : AppCompatActivity() {
                   installStyle();
                   const activePanelNodes = new Set();
                   if (!observer && typeof MutationObserver === 'function') {
-                    observer = new MutationObserver(scheduleScan);
+                    observer = new MutationObserver(scheduleSettleScans);
                     observer.observe(root, {
                       childList: true,
                       subtree: true,
                       attributes: true,
-                      attributeFilter: ['class', 'role', 'aria-modal', 'aria-hidden', 'data-state', 'hidden'],
+                      attributeFilter: ['class', 'role', 'aria-modal', 'aria-hidden', 'data-state', 'hidden', 'style'],
                     });
                   }
                   const viewportWidth = root.clientWidth || window.innerWidth || 0;
@@ -272,7 +287,7 @@ class AccountWebActivity : AppCompatActivity() {
                     markedPanelNodes.clear();
                     return;
                   }
-                  document.querySelectorAll('div.flex.flex-row').forEach((row) => {
+                  document.querySelectorAll('div.flex').forEach((row) => {
                     const rowStyle = getComputedStyle(row);
                     if (rowStyle.display !== 'flex' || rowStyle.flexDirection !== 'row') return;
                     const rect = row.getBoundingClientRect();
@@ -311,10 +326,23 @@ class AccountWebActivity : AppCompatActivity() {
                   if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(run);
                   else window.setTimeout(run, 0);
                 };
-                window.__maamMuseNarrowSplitScheduleScan = scheduleScan;
-                window.addEventListener('resize', scheduleScan, { passive: true });
-                document.addEventListener('DOMContentLoaded', scheduleScan, { once: true });
-                scheduleScan();
+                const scheduleSettleScans = () => {
+                  scheduleScan();
+                  settleScansRemaining = Math.max(settleScansRemaining, 20);
+                  if (settleTimer) return;
+                  const retry = () => {
+                    settleTimer = 0;
+                    if (settleScansRemaining <= 0) return;
+                    settleScansRemaining -= 1;
+                    scheduleScan();
+                    settleTimer = window.setTimeout(retry, 75);
+                  };
+                  settleTimer = window.setTimeout(retry, 35);
+                };
+                window.__maamMuseNarrowSplitScheduleScan = scheduleSettleScans;
+                window.addEventListener('resize', scheduleSettleScans, { passive: true });
+                document.addEventListener('DOMContentLoaded', scheduleSettleScans, { once: true });
+                scheduleSettleScans();
               } catch (_) {}
             })();
         """
@@ -327,7 +355,7 @@ class AccountWebActivity : AppCompatActivity() {
                 if (window.__maamNetHooked) return;
                 window.__maamNetHooked = true;
                 const initHost = (location.hostname || '').toLowerCase();
-                const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai') || initHost === 'app.hark.com' || initHost.endsWith('.hark.com') || initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im');
+                const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai') || initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im');
                 const setQuota = (text, pct) => {
                   if (!text) return;
                   const cleanPct = typeof pct === 'number' && Number.isFinite(pct)
@@ -346,98 +374,8 @@ class AccountWebActivity : AppCompatActivity() {
                     : null;
                   setQuota(detail.planValue || detail.planLabel, rem);
                 };
-                const formatHarkReset = (iso) => {
-                  if (!iso || typeof iso !== 'string') return null;
-                  const d = new Date(iso);
-                  if (Number.isNaN(d.getTime())) return null;
-                  const pad = (n) => String(n).padStart(2, '0');
-                  const hhmm = pad(d.getHours()) + ':' + pad(d.getMinutes());
-                  const now = new Date();
-                  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-                  const targetStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-                  const diffDays = Math.round((targetStart - todayStart) / 86400000);
-                  if (diffDays === 0) return 'Resets today at ' + hhmm;
-                  if (diffDays === 1) return 'Resets tomorrow at ' + hhmm;
-                  if (d.getFullYear() === now.getFullYear()) {
-                    return (d.getMonth() + 1) + '/' + d.getDate() + ' at ' + hhmm;
-                  }
-                  return (d.getMonth() + 1) + '/' + d.getDate() + '/' + d.getFullYear() + ' at ' + hhmm;
-                };
-                const mapHarkSub = (node) => {
-                  if (!(location.hostname || '').toLowerCase().endsWith('hark.com')) return null;
-                  if (!node || typeof node !== 'object') return null;
-                  const meters = (node.meters && typeof node.meters === 'object' ? (node.meters.harkTokens || node.meters) : null)
-                    || (node.harkTokens && typeof node.harkTokens === 'object' ? node.harkTokens : null)
-                    || (('dailyLimit' in node || 'poolLimit' in node) ? node : null);
-                  if (meters && typeof meters === 'object' && (typeof meters.dailyLimit === 'number' || typeof meters.poolLimit === 'number')) {
-                    const rawPlan = (node.plan && typeof node.plan === 'object' && typeof node.plan.name === 'string' && node.plan.name.trim())
-                      || (typeof node.planName === 'string' && node.planName.trim())
-                      || (typeof node.plan === 'string' && node.plan.trim())
-                      || '';
-                    const shortPlan = rawPlan.replace(/^hark\s+/i, '').trim();
-                    const hasDaily = typeof meters.dailyLimit === 'number' && meters.dailyLimit > 0 && typeof meters.dailyUsed === 'number';
-                    const hasMonthly = typeof meters.poolLimit === 'number' && meters.poolLimit > 0 && typeof meters.poolUsed === 'number';
-                    if (hasDaily || hasMonthly) {
-                      const dailyPct = hasDaily ? Math.max(0, Math.min(100, Math.round((meters.dailyUsed / meters.dailyLimit) * 100))) : null;
-                      const monthlyPct = hasMonthly ? Math.max(0, Math.min(100, Math.round((meters.poolUsed / meters.poolLimit) * 100))) : null;
-                      if (hasDaily) {
-                        return {
-                          planLabel: shortPlan ? (shortPlan + ' · Daily') : 'Daily limit',
-                          planValue: 'Used ' + dailyPct + '%',
-                          planSubtext: formatHarkReset(meters.dailyResetsAt),
-                          planUsedPercent: dailyPct,
-                          extraLabel: hasMonthly ? 'Monthly limit' : null,
-                          extraValue: hasMonthly ? ('Used ' + monthlyPct + '%') : null,
-                          extraSubtext: hasMonthly ? formatHarkReset(meters.poolResetsAt) : null,
-                          extraUsedPercent: monthlyPct
-                        };
-                      }
-                      return {
-                        planLabel: shortPlan ? (shortPlan + ' · Monthly') : 'Monthly limit',
-                        planValue: 'Used ' + monthlyPct + '%',
-                        planSubtext: formatHarkReset(meters.poolResetsAt),
-                        planUsedPercent: monthlyPct,
-                        extraLabel: null,
-                        extraValue: null,
-                        extraSubtext: null,
-                        extraUsedPercent: null
-                      };
-                    }
-                  }
-                  const u = node.usage || node.billing || node.credits || node.subscription || node;
-                  if (!u || typeof u !== 'object' || 'page' in u || 'items' in u || 'messages' in u) return null;
-                  const rem = u.remaining ?? u.remaining_credits ?? u.remainingCredits ?? u.credits_remaining ?? u.creditsRemaining ?? u.balance ?? u.creditBalance ?? u.left;
-                  const tot = u.total ?? u.limit ?? u.total_credits ?? u.totalCredits ?? u.max ?? u.allowance;
-                  const used = u.used ?? u.used_credits ?? u.usedCredits ?? u.consumed;
-                  const planName = u.plan_name || u.planName || u.plan || node.plan_name || node.planName || node.plan || (typeof node.tier === 'string' ? node.tier : null) || (typeof u.name === 'string' ? u.name : null) || 'Hark quota';
-                  if (typeof rem === 'number' || typeof used === 'number') {
-                    let usedPct = null;
-                    let planVal = '';
-                    if (typeof tot === 'number' && tot > 0) {
-                      const actualUsed = typeof used === 'number' ? used : (tot - (typeof rem === 'number' ? rem : 0));
-                      usedPct = Math.max(0, Math.min(100, Math.round((actualUsed / tot) * 100)));
-                      planVal = 'Used ' + usedPct + '%';
-                    } else if (typeof rem === 'number') {
-                      planVal = 'Remaining ' + rem;
-                    }
-                    const resetsAt = u.resets_at ?? u.resetsAt;
-                    return {
-                      planLabel: String(planName),
-                      planValue: planVal,
-                      planSubtext: resetsAt ? ('Resets on ' + new Date(resetsAt).toLocaleDateString() + ' reset') : (u.period ? ('Period: ' + u.period) : null),
-                      planUsedPercent: usedPct,
-                      extraLabel: null,
-                      extraValue: null,
-                      extraSubtext: null,
-                      extraUsedPercent: null
-                    };
-                  }
-                  return null;
-                };
                 const mapSub = (node) => {
                   if (!node || typeof node !== 'object') return null;
-                  const harkRes = mapHarkSub(node);
-                  if (harkRes) return harkRes;
                   const s = (node.subscription && typeof node.subscription === 'object' && node.subscription.usage)
                     ? node.subscription
                     : node;
@@ -516,46 +454,6 @@ class AccountWebActivity : AppCompatActivity() {
                 };
                 window.__maamMapSub = mapSub;
                 window.__maamSaveDetail = saveDetail;
-                window.__maamRefreshHarkQuota = async (force) => {
-                  if (window.__maamQuotaInflight) return;
-                  const now = Date.now();
-                  if (!force && window.__maamQuotaFetchedAt && now - window.__maamQuotaFetchedAt < 90000) return;
-                  const curHost = (location.hostname || '').toLowerCase();
-                  if (curHost !== 'app.hark.com' && !curHost.endsWith('.hark.com')) return;
-                  window.__maamQuotaInflight = true;
-                  try {
-                    const fetchFn = window.__maamOrigFetch || window.fetch;
-                    const res = await fetchFn.call(window, '/api/billing/summary', {
-                      credentials: 'include',
-                      headers: { Accept: 'application/json' }
-                    });
-                    if (res && res.ok) {
-                      const data = await res.json();
-                      const mapped = mapHarkSub(data);
-                      if (mapped) {
-                        window.__maamQuotaFetchedAt = Date.now();
-                        saveDetail(mapped);
-                      }
-                    }
-                    if (!window.__maamApiEmail) {
-                      try {
-                        const profRes = await fetchFn.call(window, '/api/profile', {
-                          credentials: 'include',
-                          headers: { Accept: 'application/json' }
-                        });
-                        if (profRes && profRes.ok) {
-                          const prof = await profRes.json();
-                          if (prof && typeof prof.email === 'string' && prof.email.includes('@')) {
-                            window.__maamApiEmail = prof.email.trim().toLowerCase();
-                          }
-                        }
-                      } catch (_) {}
-                    }
-                  } catch (_) {
-                  } finally {
-                    window.__maamQuotaInflight = false;
-                  }
-                };
                 const inspectNode = (node, depth, skipSub) => {
                   if (!node || typeof node !== 'object' || depth > 6) return;
                   if (Array.isArray(node)) {
@@ -594,7 +492,7 @@ class AccountWebActivity : AppCompatActivity() {
                 };
                 const inspectText = (txt) => {
                   if (typeof txt !== 'string' || txt.length < 2 || txt.length > 600000) return;
-                  if (!/percent_used|percentUsed|quota_status|quotaStatus|usage_row_value_label|usageRowValueLabel|topup_balance|topupBalance|remaining_credits|credit_balance|out_of_credits|UNLIMITED|email|credits|allowance|balance|usage|tokens|billing|subscription|harkTokens|dailyLimit|dailyUsed|poolLimit|poolUsed|dailyResetsAt|poolResetsAt|meters/i.test(txt)) return;
+                  if (!/percent_used|percentUsed|quota_status|quotaStatus|usage_row_value_label|usageRowValueLabel|topup_balance|topupBalance|remaining_credits|credit_balance|out_of_credits|UNLIMITED|email|credits|allowance|balance|usage|tokens|billing|subscription/i.test(txt)) return;
                   try {
                     inspectNode(JSON.parse(txt), 0, false);
                     return;
@@ -622,14 +520,6 @@ class AccountWebActivity : AppCompatActivity() {
                           const ct = (res.headers && res.headers.get('content-type')) || '';
                           if (ct.includes('json') || ct.includes('text')) {
                             res.clone().text().then(inspectText).catch(() => {});
-                          }
-                          if (reqUrl.includes('/api/messages') && initHost.endsWith('hark.com')) {
-                            clearTimeout(window.__maamPostHarkChatTimer);
-                            window.__maamPostHarkChatTimer = setTimeout(() => {
-                              if (typeof window.__maamRefreshHarkQuota === 'function') {
-                                window.__maamRefreshHarkQuota(true);
-                              }
-                            }, 6000);
                           }
                         } catch (_) {}
                       }).catch(() => {});
@@ -810,7 +700,7 @@ class AccountWebActivity : AppCompatActivity() {
                 const customBase = isCustom ? baseDomain(customHost) : '';
                 const isPrimary = isCustom
                   ? (matchesDomain(host, customHost) || matchesDomain(host, customBase))
-                  : (host === 'muse.ai' || host.endsWith('.muse.ai') || host === 'app.hark.com' || host.endsWith('.hark.com') || host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im'));
+                  : (host === 'muse.ai' || host.endsWith('.muse.ai') || host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im'));
                 const isExternalLoginHost =
                   host === 'meta.com' || host.endsWith('.meta.com') ||
                   host === 'facebook.com' || host.endsWith('.facebook.com') ||
@@ -1029,9 +919,6 @@ class AccountWebActivity : AppCompatActivity() {
                     })();
                   }
                 }
-                if ((host === 'app.hark.com' || host.endsWith('.hark.com')) && typeof window.__maamRefreshHarkQuota === 'function') {
-                  window.__maamRefreshHarkQuota(false);
-                }
                 let qText = isCustom ? '' : 'Syncing quota…';
                 let qPct = -1;
                 let qDetailStr = '';
@@ -1041,69 +928,6 @@ class AccountWebActivity : AppCompatActivity() {
                     const cached = localStorage.getItem('__maam_cached_quota_detail_v2__');
                     if (cached) dObj = JSON.parse(cached);
                   } catch (_) {}
-                }
-                if ((!dObj || !dObj.planLabel) && host.endsWith('hark.com')) {
-                  const mDaily = bodyText.match(/(?:已使用每日上限的\s*(\d+(?:\.\d+)?)\s*%|(\d+(?:\.\d+)?)\s*%\s*of\s*daily\s*limit\s*used)/i);
-                  const mMonthly = bodyText.match(/(?:已使用每月上限的\s*(\d+(?:\.\d+)?)\s*%|(\d+(?:\.\d+)?)\s*%\s*of\s*monthly\s*limit\s*used)/i);
-                  if (mDaily || mMonthly) {
-                    const dPct = mDaily ? Math.max(0, Math.min(100, Math.round(parseFloat(mDaily[1] || mDaily[2])))) : null;
-                    const mPct = mMonthly ? Math.max(0, Math.min(100, Math.round(parseFloat(mMonthly[1] || mMonthly[2])))) : null;
-                    const mDailyReset = bodyText.match(/(?:每日重置|Daily reset)[\s:：·]*([^\n\r]{2,28})/i);
-                    const mMonthlyReset = bodyText.match(/(?:每月重置|Monthly reset)[\s:：·]*([^\n\r]{2,28})/i);
-                    const fmtDomReset = (m) => {
-                      if (!m || !m[1]) return null;
-                      const s = m[1].trim();
-                      return s ? (s.endsWith('重置') ? s : (s + ' reset')) : null;
-                    };
-                    dObj = dPct !== null
-                      ? {
-                          planLabel: 'Daily limit',
-                          planValue: 'Used ' + dPct + '%',
-                          planSubtext: fmtDomReset(mDailyReset),
-                          planUsedPercent: dPct,
-                          extraLabel: mPct !== null ? 'Monthly limit' : null,
-                          extraValue: mPct !== null ? ('Used ' + mPct + '%') : null,
-                          extraSubtext: mPct !== null ? fmtDomReset(mMonthlyReset) : null,
-                          extraUsedPercent: mPct
-                        }
-                      : {
-                          planLabel: 'Monthly limit',
-                          planValue: 'Used ' + mPct + '%',
-                          planSubtext: fmtDomReset(mMonthlyReset),
-                          planUsedPercent: mPct,
-                          extraLabel: null,
-                          extraValue: null,
-                          extraSubtext: null,
-                          extraUsedPercent: null
-                        };
-                    if (typeof window.__maamSaveDetail === 'function') window.__maamSaveDetail(dObj);
-                  }
-                }
-                if ((!dObj || !dObj.planLabel) && host.endsWith('hark.com')) {
-                  const creditEls = document.querySelectorAll('[class*="credit" i], [class*="usage" i], [data-testid*="credit"], [data-testid*="usage"]');
-                  for (const el of creditEls) {
-                    const txt = (el.innerText || '').trim();
-                    const m = txt.match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
-                    if (m) {
-                      const cur = parseFloat(m[1]);
-                      const max = parseFloat(m[2]);
-                      if (max > 0) {
-                        const pct = Math.max(0, Math.min(100, Math.round((cur / max) * 100)));
-                        dObj = {
-                          planLabel: 'Hark usage',
-                          planValue: 'Used ' + pct + '%',
-                          planSubtext: 'Current ' + cur + ' / ' + max,
-                          planUsedPercent: pct,
-                          extraLabel: null,
-                          extraValue: null,
-                          extraSubtext: null,
-                          extraUsedPercent: null
-                        };
-                        if (typeof window.__maamSaveDetail === 'function') window.__maamSaveDetail(dObj);
-                        break;
-                      }
-                    }
-                  }
                 }
                 if (!isCustom && dObj && dObj.planLabel) {
                   window.__maamQuotaDetail = dObj;
@@ -1604,7 +1428,7 @@ class AccountWebActivity : AppCompatActivity() {
                         AccountSessionCoordinator.emitSessionFailed(
                             spec.switchSeq,
                             spec.viewInstanceId,
-                            "顶层页面来源或资料归属核验未通过，已回退管理页",
+                            "The top-level page origin or profile ownership check failed. Returned to Account Manager.",
                         )
                         closeAndFinishFromManager()
                         return
@@ -1628,7 +1452,7 @@ class AccountWebActivity : AppCompatActivity() {
 
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                     if (view === mainWebView && currentSpec === spec) {
-                        AccountSessionCoordinator.emitSessionFailed(spec.switchSeq, spec.viewInstanceId, "账号页面已被系统回收，请重新打开")
+                        AccountSessionCoordinator.emitSessionFailed(spec.switchSeq, spec.viewInstanceId, "The account page was closed by the system. Please reopen it.")
                         closeAndFinishFromManager()
                     }
                     return true
@@ -1938,7 +1762,7 @@ class AccountWebActivity : AppCompatActivity() {
     )
 
     private fun buildProbeScript(spec: AndroidAccountSessionSpec): String {
-        val isCustom = spec.providerId != "muse" && spec.providerId != "hark"
+        val isCustom = spec.providerId != "muse"
         if (!isCustom) return IDENTITY_PROBE_SCRIPT
         val customHost = runCatching { Uri.parse(spec.entryUrl).host?.lowercase().orEmpty() }.getOrDefault("")
         return "window.__maamIsCustom = true; window.__maamCustomHost = ${JSONObject.quote(customHost)};\n$IDENTITY_PROBE_SCRIPT"
@@ -2135,8 +1959,6 @@ class AccountWebActivity : AppCompatActivity() {
                         setOf(
                             "https://muse.ai",
                             "https://*.muse.ai",
-                            "https://app.hark.com",
-                            "https://*.hark.com",
                             "https://cue.im",
                             "https://*.cue.im",
                             "https://manus.im",

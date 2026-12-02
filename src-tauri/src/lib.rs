@@ -2,7 +2,6 @@ mod group_transport;
 mod platform;
 mod protocol_client;
 mod protocol_cue;
-mod protocol_hark;
 mod protocol_muse;
 mod providers;
 mod proxy_bridge;
@@ -133,7 +132,7 @@ async fn start_cue_browser_login(
   uuid: String,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以发起 Cue 登录".to_string());
+    return Err("Only the Account Manager page can start Cue sign-in".to_string());
   }
   mgr.start_cue_browser_login(&app, &uuid).await
 }
@@ -147,7 +146,7 @@ async fn import_cue_token_or_cookies(
   raw_input: String,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以导入 Cue 凭据".to_string());
+    return Err("Only the Account Manager page can import Cue credentials".to_string());
   }
   mgr.import_cue_token_or_cookies(&app, &uuid, &raw_input).await
 }
@@ -178,34 +177,9 @@ async fn cancel_cue_browser_waiting(
   uuid: String,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以取消浏览器等待".to_string());
+    return Err("Only the Account Manager page can cancel the browser wait".to_string());
   }
   mgr.cancel_cue_browser_waiting(&app, &uuid).await
-}
-
-#[tauri::command]
-async fn reopen_hark_browser_login(
-  mgr: State<'_, Arc<SessionManager>>,
-  webview: tauri::Webview,
-  uuid: String,
-) -> Result<ManagerSnapshot, String> {
-  if webview.label() != "manager" {
-    return Err("仅账号管理页可以拉起 Hark 登录".to_string());
-  }
-  mgr.reopen_hark_browser_login(&uuid).await
-}
-
-#[tauri::command]
-async fn cancel_hark_browser_waiting(
-  app: AppHandle,
-  mgr: State<'_, Arc<SessionManager>>,
-  webview: tauri::Webview,
-  uuid: String,
-) -> Result<ManagerSnapshot, String> {
-  if webview.label() != "manager" {
-    return Err("仅账号管理页可以取消浏览器等待".to_string());
-  }
-  mgr.cancel_hark_browser_waiting(&app, &uuid).await
 }
 
 #[tauri::command]
@@ -217,7 +191,7 @@ async fn send_cue_direct_message(
   content: String,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以发送 Cue 单聊消息".to_string());
+    return Err("Only the Account Manager page can send Cue direct chat messages".to_string());
   }
   mgr.send_cue_direct_message(&app, &uuid, &content).await
 }
@@ -230,7 +204,7 @@ async fn clear_cue_direct_chat(
   uuid: String,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以开启 Cue 新对话".to_string());
+    return Err("Only the Account Manager page can start a new Cue conversation".to_string());
   }
   mgr.clear_cue_direct_chat(&app, &uuid).await
 }
@@ -245,7 +219,7 @@ async fn set_account_lightweight_chat(
   enabled: bool,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以切换轻量单聊模式".to_string());
+    return Err("Only the Account Manager page can switch lightweight direct chat mode".to_string());
   }
   mgr
     .set_account_lightweight_chat(&app, &provider_id, &uuid, enabled)
@@ -263,7 +237,7 @@ async fn send_direct_message(
   attachments: Option<Vec<crate::protocol_client::DirectUploadAttachment>>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以发送单聊消息".to_string());
+    return Err("Only the Account Manager page can send direct chat messages".to_string());
   }
   mgr
     .send_direct_message(&app, &provider_id, &uuid, &content, attachments)
@@ -281,7 +255,7 @@ async fn resolve_direct_approval(
   decision: String,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以处理单聊授权".to_string());
+    return Err("Only the Account Manager page can handle direct chat authorization".to_string());
   }
   mgr
     .resolve_direct_approval(&app, &provider_id, &uuid, &msg_id, &decision)
@@ -297,7 +271,7 @@ async fn clear_direct_chat(
   uuid: String,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以开启新对话".to_string());
+    return Err("Only the Account Manager page can start a new conversation".to_string());
   }
   mgr.clear_direct_chat(&app, &provider_id, &uuid).await
 }
@@ -312,7 +286,7 @@ async fn cancel_direct_message(
   msg_id: String,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以停止单聊回复".to_string());
+    return Err("Only the Account Manager page can stop the direct chat response".to_string());
   }
   mgr
     .cancel_direct_message(&app, &provider_id, &uuid, &msg_id)
@@ -329,7 +303,7 @@ async fn retry_direct_message(
   msg_id: String,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以重试单聊回复".to_string());
+    return Err("Only the Account Manager page can retry the direct chat response".to_string());
   }
   mgr
     .retry_direct_message(&app, &provider_id, &uuid, &msg_id)
@@ -345,7 +319,7 @@ async fn export_chat_markdown(
   content: String,
 ) -> Result<session_manager::ExportChatMarkdownResponse, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以导出对话记录".to_string());
+    return Err("Only the Account Manager page can export conversation history".to_string());
   }
   mgr.export_chat_markdown(&app, &filename, &content).await
 }
@@ -358,7 +332,7 @@ async fn set_protocol_capture_enabled(
   enabled: bool,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以切换协议抓包诊断".to_string());
+    return Err("Only the Account Manager page can toggle protocol capture diagnostics".to_string());
   }
   mgr.set_protocol_capture_enabled(&app, enabled).await
 }
@@ -370,7 +344,7 @@ async fn export_protocol_capture(
   webview: tauri::Webview,
 ) -> Result<session_manager::ExportProtocolCaptureResponse, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以导出协议抓包日志".to_string());
+    return Err("Only the Account Manager page can export protocol capture logs".to_string());
   }
   mgr.export_protocol_capture(&app).await
 }
@@ -487,7 +461,7 @@ async fn save_proxy_pool(
   account_keys: Vec<AccountKey>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以配置代理池".to_string());
+    return Err("Only the Account Manager page can configure the proxy pool".to_string());
   }
   mgr
     .save_proxy_pool(&app, id.as_deref(), &name, &raw_proxies, timezone.as_deref(), &account_keys)
@@ -502,7 +476,7 @@ async fn delete_proxy_pool(
   pool_id: String,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以删除代理池".to_string());
+    return Err("Only the Account Manager page can delete the proxy pool".to_string());
   }
   mgr.delete_proxy_pool(&app, &pool_id).await
 }
@@ -515,7 +489,7 @@ async fn test_proxy_pool(
   raw_proxies: Vec<String>,
 ) -> Result<Vec<session_manager::ProxyPoolNodeTestResult>, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以测速代理池".to_string());
+    return Err("Only the Account Manager page can test proxy pool speed".to_string());
   }
   mgr.test_proxy_pool(&provider_id, &raw_proxies).await
 }
@@ -527,7 +501,7 @@ async fn check_accounts_proxy_health(
   provider_id: String,
 ) -> Result<Vec<session_manager::AccountProxyHealthResult>, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以检测代理延迟".to_string());
+    return Err("Only the Account Manager page can check proxy latency".to_string());
   }
   mgr.check_accounts_proxy_health(&provider_id).await
 }
@@ -1287,8 +1261,6 @@ pub fn run() {
       refresh_cue_account_status,
       logout_cue_account,
       cancel_cue_browser_waiting,
-      reopen_hark_browser_login,
-      cancel_hark_browser_waiting,
       send_cue_direct_message,
       clear_cue_direct_chat,
       set_account_lightweight_chat,

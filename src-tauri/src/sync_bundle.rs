@@ -1344,6 +1344,6 @@ mod tests {
     assert_eq!(pass, "123456");
 
     let err = parse_lan_target("8.8.8.8:8080", "123456").unwrap_err();
-    assert!(err.contains("内网"));
+    assert!(err.contains("private"));
   }
 }

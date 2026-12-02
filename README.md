@@ -9,12 +9,11 @@ A cross-platform (macOS / Windows / Android / iOS) AI assistant multi-account is
 | Service | Status | Description |
 | --- | --- | --- |
 | **Muse · Meta** | Enabled | Isolated sessions, email identification, usage details and bonus-usage sync, and Space previews |
-| **Hark** | Enabled | Isolated sessions, email identification, and daily/monthly dual-limit usage sync |
 | **External APIs / CLI Agents** | Available in group chats (desktop) | Connect OpenAI-compatible APIs and local CLI tools to mixed group chats |
 
 - **Native-grade multi-account isolation**: macOS and iOS (iOS 17+) use independent UUID `WKWebsiteDataStore` instances; Windows uses separate WebView2 `UserDataFolder` directories; Android uses WebView `MULTI_PROFILE`.
 - **Multi-account group collaboration (desktop)**:
-  - Create, edit, and delete group chats, with Muse, Hark, external OpenAI-compatible APIs, and local CLI Agents collaborating in the same chat.
+  - Create, edit, and delete group chats, with Muse, external OpenAI-compatible APIs, and local CLI Agents collaborating in the same chat.
   - Three collaboration modes: **Parallel Discussion**, **Review Flow**, and **A2A Handoff**. Route prompts to `@members`, `@channels`, or `@everyone`. When selecting an account automatically by channel, the app considers remaining usage and supports automatic cooldown-based failover.
   - Advanced orchestration includes **Shared Context & Skills**, **Member Roles**, **Save This Round's Conclusions**, **New Topic**, and **custom site-selector adapter overrides**.
 - **End-to-end encrypted sync across four platforms**:
@@ -147,22 +146,19 @@ Create a pool from the provider toolbar, enter one proxy per line (supports port
 ### macOS
 
 <p align="center">
-  <img src="docs/screenshots/macos-muse.png" alt="Manage multiple Muse accounts and sync usage on macOS" width="49%" />
-  <img src="docs/screenshots/macos-hark.png" alt="Manage Hark accounts and dual-limit usage on macOS" width="49%" />
+  <img src="docs/screenshots/macos-muse.png" alt="Manage multiple Muse accounts and sync usage on macOS" width="80%" />
 </p>
 
 ### Windows
 
 <p align="center">
-  <img src="docs/screenshots/windows-muse.png" alt="Manage multiple Muse accounts and sync usage on Windows" width="49%" />
-  <img src="docs/screenshots/windows-hark.png" alt="Manage Hark accounts and dual-limit usage on Windows" width="49%" />
+  <img src="docs/screenshots/windows-muse.png" alt="Manage multiple Muse accounts and sync usage on Windows" width="80%" />
 </p>
 
 ### Android
 
 <p align="center">
   <img src="docs/screenshots/android-muse-accounts.png" alt="Multiple Muse accounts and usage on Android" width="210" />
-  <img src="docs/screenshots/android-hark-accounts.png" alt="Hark accounts and dual-limit usage on Android" width="210" />
   <img src="docs/screenshots/android-muse-chat.png" alt="Isolated session interface on Android" width="210" />
   <img src="docs/screenshots/android-update-modal.png" alt="Check for updates in the Android app" width="210" />
 </p>
@@ -269,6 +265,6 @@ This project is a member of and gratefully acknowledges the [LINUX DO](https://l
 
 This project is open source under the [Apache-2.0](LICENSE) license.
 
-- **Credits and protocol capture**: Native Muse, Hark, and Cue transports, protocol capture controls/export, Cue/Muse protocol chat, and media attachments are available alongside web sessions.
+- **Credits and protocol capture**: Native Muse and Cue transports, protocol capture controls/export, Cue/Muse protocol chat, and media attachments are available alongside web sessions.
 - **Mobile controls**: iOS and Android provide Messages / Contacts / Me navigation, contact search and collapsible provider groups, app settings, proxy-pool management, sync and update controls.
 - **Proxy pools and protocol proxies**: In addition to per-account HTTP CONNECT, configure HTTP or SOCKS5 proxy pools with sticky routing, bulk latency tests, health indicators and automatic failover. Protocol transports honor applicable proxy settings.

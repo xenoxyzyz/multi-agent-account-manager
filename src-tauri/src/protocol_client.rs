@@ -60,13 +60,13 @@ pub fn build_protocol_http_client(
   if let Some(upstream) = proxy_url {
     let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream)?;
     let proxy = reqwest::Proxy::all(effective.as_str())
-      .map_err(|e| format!("构造协议代理失败: {e}"))?;
+      .map_err(|e| format!("Failed to create protocol proxy: {e}"))?;
     builder = builder.proxy(proxy);
   }
 
   let built = builder
     .build()
-    .map_err(|e| format!("初始化协议 HTTP 客户端失败: {e}"))?;
+    .map_err(|e| format!("Failed to initialize protocol HTTP client: {e}"))?;
   if let Ok(mut guard) = cache.lock() {
     if guard.len() > 32 {
       guard.clear();

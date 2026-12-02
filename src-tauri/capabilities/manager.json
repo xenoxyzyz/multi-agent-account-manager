@@ -19,8 +19,6 @@
     "allow-refresh-cue-account-status",
     "allow-logout-cue-account",
     "allow-cancel-cue-browser-waiting",
-    "allow-reopen-hark-browser-login",
-    "allow-cancel-hark-browser-waiting",
     "allow-send-cue-direct-message",
     "allow-clear-cue-direct-chat",
     "allow-set-account-lightweight-chat",

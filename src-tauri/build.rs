@@ -11,8 +11,6 @@ const APP_COMMANDS: &[&str] = &[
   "refresh_cue_account_status",
   "logout_cue_account",
   "cancel_cue_browser_waiting",
-  "reopen_hark_browser_login",
-  "cancel_hark_browser_waiting",
   "send_cue_direct_message",
   "clear_cue_direct_chat",
   "set_account_lightweight_chat",

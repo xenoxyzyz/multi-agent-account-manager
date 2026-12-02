@@ -440,6 +440,7 @@ pub fn normalize_uuid(raw: &str) -> Option<String> {
 pub fn detect_conflicts(accounts: &[AccountRecord]) -> Vec<ConflictItem> {
   let mut by_uuid: BTreeMap<String, Vec<ProviderId>> = BTreeMap::new();
   for acc in accounts {
+    if !acc.provider_id.is_builtin() { continue; }
     let entry = by_uuid.entry(acc.uuid.clone()).or_default();
     if !entry.contains(&acc.provider_id) {
       entry.push(acc.provider_id.clone());
@@ -474,7 +475,7 @@ fn parse_key_or_legacy_muse(val: &Value) -> Option<AccountKey> {
     .and_then(|v| v.as_str())?;
   let uuid = normalize_uuid(raw_uuid)?;
   let provider_id = match obj.get("providerId").or_else(|| obj.get("provider_id")) {
-    Some(v) => ProviderId::parse(v.as_str()?)?,
+    Some(v) => ProviderId::parse_stored(v.as_str()?)?,
     None => ProviderId::muse(),
   };
   Some(AccountKey { provider_id, uuid })
@@ -523,12 +524,12 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             dirty = true;
             continue;
           }
-          ProviderId::parse(s).ok_or_else(|| format!("Unknown service identifier: {s}"))?
+          ProviderId::parse_stored(s).ok_or_else(|| format!("Unknown service identifier: {s}"))?
         }
         None if is_legacy => ProviderId::muse(),
         None => return Err("Account in the new configuration is missing providerId".to_string()),
       };
-      if !provider_id.is_builtin() {
+      if !provider_id.is_builtin() && !provider_id.is_retired_legacy() {
         dirty = true;
         continue;
       }
@@ -673,7 +674,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
     .filter(|v| !v.is_null());
   let last_committed = last_committed_raw
     .and_then(parse_key_or_legacy_muse)
-    .filter(|k| k.provider_id.is_builtin());
+    .filter(|k| k.provider_id.is_builtin() || k.provider_id.is_retired_legacy());
   if last_committed_raw.is_some() && last_committed.is_none() {
     dirty = true;
   }
@@ -1015,7 +1016,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             .and_then(|v| serde_json::from_value::<DirectApprovalRequest>(v.clone()).ok());
           let status = if status == GroupReplyStatus::WaitingApproval && pending_approval.is_none() {
             dirty = true;
-            error.get_or_insert_with(|| "上次授权请求状态不完整".to_string());
+            error.get_or_insert_with(|| "The previous authorization request was incomplete".to_string());
             GroupReplyStatus::Error
           } else {
             status
@@ -1264,14 +1265,14 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       ) {
         dirty = true;
         if msg.content.trim().is_empty() {
-          msg.error.get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
+          msg.error.get_or_insert_with(|| "Generation was not completed before the app last exited".to_string());
           msg.status = GroupReplyStatus::Error;
         } else {
           msg.status = GroupReplyStatus::Done;
         }
       } else if msg.status == GroupReplyStatus::WaitingApproval && msg.pending_approval.is_none() {
         dirty = true;
-        msg.error.get_or_insert_with(|| "上次授权请求状态不完整".to_string());
+        msg.error.get_or_insert_with(|| "The previous authorization request was incomplete".to_string());
         msg.status = GroupReplyStatus::Error;
       }
     }
@@ -1402,7 +1403,9 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
 
 #[cfg(test)]
 mod tests {
-  use super::migrate_from_value;
+  use super::{
+    detect_conflicts, load_or_migrate_store, migrate_from_value, save_store_atomic,
+  };
   use serde_json::json;
 
   #[test]
@@ -1792,7 +1795,44 @@ mod tests {
     assert_eq!(store.cue_direct_chats[0].provider_id, None);
     assert_eq!(
       store.cue_direct_chats[1].provider_id,
-      Some(crate::providers::ProviderId::hark())
+      Some(crate::providers::ProviderId::parse_stored("hark").unwrap())
     );
   }
+  #[test]
+  fn legacy_hark_account_and_group_thread_survive_migration_roundtrip_but_remain_inactive() {
+    use crate::providers::ProviderId;
+    let uuid = "00000000-0000-4000-8000-000000000099";
+    assert!(ProviderId::parse("hark").is_none());
+    let raw = json!({
+      "version": 1,
+      "accounts": [{ "providerId": "hark", "uuid": uuid, "alias": "Legacy Hark" }],
+      "groupChats": [{ "id": "legacy-hark-group", "name": "Legacy group",
+        "members": [{ "providerId": "hark", "uuid": uuid }],
+        "threadBindings": [{ "member": { "providerId": "hark", "uuid": uuid },
+          "threadUrl": "https://app.hark.com/chat/legacy-thread", "updatedAtMs": 456 }],
+        "messages": []
+      }]
+    });
+    let (store, dirty) = migrate_from_value(raw).expect("migrate legacy Hark data");
+    assert!(dirty);
+    assert_eq!(store.accounts.len(), 1);
+    assert!(store.accounts[0].provider_id.is_retired_legacy());
+    assert!(!store.accounts[0].provider_id.is_builtin());
+    assert_eq!(store.group_chats.len(), 1);
+    assert_eq!(store.group_chats[0].members.len(), 1);
+    assert_eq!(store.group_chats[0].thread_bindings.len(), 1);
+    assert_eq!(store.group_chats[0].thread_bindings[0].thread_url, "https://app.hark.com/chat/legacy-thread");
+    assert!(detect_conflicts(&store.accounts).is_empty());
+    assert!(crate::providers::resolve_provider(&store.accounts[0].provider_id).is_none());
+    let path = std::env::temp_dir().join(format!("maam-hark-storage-test-{}.json", uuid::Uuid::new_v4()));
+    save_store_atomic(&path, &store).expect("save legacy Hark store");
+    let reloaded = load_or_migrate_store(&path);
+    let _ = std::fs::remove_file(path);
+    assert!(reloaded.startup_notice.is_none());
+    assert_eq!(reloaded.store.accounts.len(), 1);
+    assert_eq!(reloaded.store.accounts[0].provider_id, store.accounts[0].provider_id);
+    assert_eq!(reloaded.store.group_chats[0].members, store.group_chats[0].members);
+    assert_eq!(reloaded.store.group_chats[0].thread_bindings, store.group_chats[0].thread_bindings);
+  }
+
 }
