@@ -4727,7 +4727,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
       `;
 
   return `
-    <div class="mobile-im-header">
+    <div class="mobile-im-header wx-mob-header">
       <div class="mobile-im-title">Contacts</div>
       <div class="mobile-im-header-actions">
         <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="Quick menu" aria-label="Quick menu">${ICON_PLUS}</button>
@@ -4757,7 +4757,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
   const extCount = (state.externalAgents ?? []).length;
 
   return `
-    <div class="mobile-im-header">
+    <div class="mobile-im-header wx-mob-header">
       <div class="mobile-im-title">Me</div>
     </div>
     <div class="mobile-im-scroll">
@@ -4770,6 +4770,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
           </div>
         </div>
 
+        <div class="me-group-card">
         <div class="me-section-title">Accounts & collaboration</div>
         <div class="me-section">
           <button id="sync-btn" class="me-cell" type="button">
@@ -4814,6 +4815,8 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
           }
         </div>
 
+        </div>
+        <div class="me-group-card">
         <div class="me-section-title">Preferences & system</div>
         <div class="me-section">
           <button id="settings-btn" class="me-cell" type="button">
@@ -4840,6 +4843,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             ${hasUpdate ? `<span class="me-update-badge">v${escapeHtml(updateState.result!.latestVersion)}</span>` : ""}
             <span class="me-cell-arrow">›</span>
           </button>
+        </div>
         </div>
       </div>
     </div>
