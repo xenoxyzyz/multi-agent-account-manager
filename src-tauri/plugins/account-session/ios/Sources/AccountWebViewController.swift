@@ -120,6 +120,24 @@ final class AccountSessionCoordinator {
     return host == "accounts.google.com" || host.hasSuffix(".accounts.google.com")
   }
 
+  func isGoogleAuthSupportHost(_ url: URL?) -> Bool {
+    guard let host = url?.host?.lowercased() else { return false }
+    let hosts = [
+      "accounts.google.com",
+      "accounts.youtube.com",
+      "myaccount.google.com",
+      "consent.google.com",
+      "oauth2.googleapis.com",
+      "gds.google.com",
+      "apis.google.com",
+      "ssl.gstatic.com",
+      "www.gstatic.com",
+    ]
+    return hosts.contains { target in
+      host == target || host.hasSuffix(".\(target)")
+    }
+  }
+
   private func sendEvent(switchSeq: UInt64, viewInstanceId: UInt64, _ payload: JsonObject) {
     lock.lock()
     let valid = activeSpec != nil
@@ -186,13 +204,17 @@ final class AccountSessionCoordinator {
     ])
   }
 
-  func emitExternalAuthUnavailable(spec: MobileAccountSessionSpec, reason: String) {
-    sendEvent(switchSeq: spec.switchSeq, viewInstanceId: spec.viewInstanceId, [
+  func emitExternalAuthUnavailable(spec: MobileAccountSessionSpec, reason: String, url: String? = nil) {
+    var payload: JsonObject = [
       "kind": "externalAuthUnavailable",
       "switchSeq": spec.switchSeq,
       "viewInstanceId": spec.viewInstanceId,
       "reason": reason,
-    ])
+    ]
+    if let url = url, !url.isEmpty {
+      payload["url"] = url
+    }
+    sendEvent(switchSeq: spec.switchSeq, viewInstanceId: spec.viewInstanceId, payload)
   }
 
   func emitActivityClosed(spec: MobileAccountSessionSpec) {
@@ -516,15 +538,22 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       decisionHandler(.cancel)
       return
     }
-    if AccountSessionCoordinator.shared.isGoogleOAuthHost(url) {
-      AccountSessionCoordinator.shared.emitExternalAuthUnavailable(
-        spec: currentSpec,
-        reason: "Google OAuth is not supported in the iOS in-app window. Sign in with Chrome, then import cookies."
-      )
-      decisionHandler(.cancel)
-      return
+    if AccountSessionCoordinator.shared.isGoogleOAuthHost(url) && !currentSpec.allowedHosts.contains("*") {
+      if currentSpec.providerId != "muse" {
+        if webView === popupWebView {
+          closePopupWebView()
+        }
+        AccountSessionCoordinator.shared.emitExternalAuthUnavailable(
+          spec: currentSpec,
+          reason: "iOS in-app windows do not support Google OAuth; sign in with Chrome, then import cookies.",
+          url: url.absoluteString
+        )
+        decisionHandler(.cancel)
+        return
+      }
     }
-    if AccountSessionCoordinator.shared.hostMatchesAllowed(url, allowedHosts: currentSpec.allowedHosts) {
+    if AccountSessionCoordinator.shared.hostMatchesAllowed(url, allowedHosts: currentSpec.allowedHosts)
+      || (currentSpec.providerId == "muse" && AccountSessionCoordinator.shared.isGoogleAuthSupportHost(url)) {
       if webView === popupWebView, let host = url.host {
         popupDomainLabel.text = "🔒 \(host)"
       }
@@ -547,6 +576,22 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     if webView === mainWebView {
       spinner.stopAnimating()
       runProbeTick()
+    }
+    if currentSpec.providerId == "muse", AccountSessionCoordinator.shared.isGoogleOAuthHost(webView.url) {
+      let checkJs = "(() => { const t = (document.body?.innerText || '').toLowerCase(); return t.includes('disallowed_useragent') || t.includes('403. that’s an error') || t.includes(\"403. that's an error\"); })()"
+      webView.evaluateJavaScript(checkJs) { [weak self] result, _ in
+        guard let self = self, (result as? Bool) == true else { return }
+        DispatchQueue.main.async {
+          if webView === self.popupWebView {
+            self.closePopupWebView()
+          }
+          AccountSessionCoordinator.shared.emitExternalAuthUnavailable(
+            spec: self.currentSpec,
+            reason: "Google 安全策略禁止内置页授权，请改用邮箱/验证码登录，或在电脑端登录后同步登录态",
+            url: nil
+          )
+        }
+      }
     }
   }
 
@@ -583,7 +628,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
     if let target = navigationAction.request.url,
-       AccountSessionCoordinator.shared.isGoogleOAuthHost(target) {
+       AccountSessionCoordinator.shared.isGoogleOAuthHost(target),
+       !currentSpec.allowedHosts.contains("*"),
+       currentSpec.providerId != "muse" {
       AccountSessionCoordinator.shared.emitExternalAuthUnavailable(
         spec: currentSpec,
         reason: "Google OAuth is not supported in the iOS in-app window. Sign in with Chrome, then import cookies."
@@ -620,6 +667,22 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   func webViewDidClose(_ webView: WKWebView) {
     if webView === popupWebView {
       closePopupWebView()
+    }
+  }
+
+  @available(iOS 15.0, *)
+  func webView(
+    _ webView: WKWebView,
+    requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+    initiatedByFrame frame: WKFrameInfo,
+    type: WKMediaCaptureType,
+    decisionHandler: @escaping (WKPermissionDecision) -> Void
+  ) {
+    let url = URL(string: "https://\(origin.host)")
+    if AccountSessionCoordinator.shared.hostMatchesAllowed(url, allowedHosts: currentSpec.allowedHosts) {
+      decisionHandler(.prompt)
+    } else {
+      decisionHandler(.deny)
     }
   }
 
@@ -728,7 +791,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     if (window.__maamNetHooked) return;
     window.__maamNetHooked = true;
     const initHost = (location.hostname || '').toLowerCase();
-    const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai') || initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im');
+    const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai') || initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im') || initHost === 'doubao.com' || initHost.endsWith('.doubao.com');
     const authCheck = window.__maamAuthCheck || { status: 'unknown', checkedAt: 0, inflight: false };
     window.__maamAuthCheck = authCheck;
     const markAuthInvalid = () => {
@@ -899,6 +962,21 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
             markAuthInvalid();
             return;
           }
+        } else if (initHost === 'doubao.com' || initHost.endsWith('.doubao.com')) {
+          const r = await origFetch.call(window, 'https://www.doubao.com/passport/account/info/v2/?aid=1068172', { credentials: 'include', cache: 'no-store' });
+          if (r && (r.status === 401 || r.status === 403)) { markAuthInvalid(); return; }
+          if (r && r.ok) {
+            const j = await r.json().catch(() => null);
+            const uid = j && j.data && j.data.user_id_str ? String(j.data.user_id_str).trim() : '';
+            if (j && j.message === 'success' && uid) {
+              const nm = String(j.data.screen_name || j.data.name || j.data.mobile || '').trim();
+              if (nm) window.__maamApiEmail = nm;
+              markAuthOk();
+              return;
+            }
+            markAuthInvalid();
+            return;
+          }
         }
         authCheck.checkedAt = Date.now();
       } catch (_) { authCheck.checkedAt = Date.now(); } finally { authCheck.inflight = false; }
@@ -932,7 +1010,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     const host = (location.hostname || '').toLowerCase();
     const path = (location.pathname || '').toLowerCase();
     const isMetaCenter = host === 'accountscenter.meta.com';
-    const isPrimary = host === 'muse.ai' || host.endsWith('.muse.ai') || host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im');
+    const isPrimary = host === 'muse.ai' || host.endsWith('.muse.ai') || host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im') || host === 'doubao.com' || host.endsWith('.doubao.com');
     const isExtLogin = host === 'meta.com' || host.endsWith('.meta.com') || host === 'facebook.com' || host.endsWith('.facebook.com') || host === 'appleid.apple.com';
     const loginInputs = document.querySelectorAll('input[type="email"], input[type="password"], input[type="tel"], input[autocomplete="one-time-code"], input[autocomplete*="email" i], input[inputmode="email"], input[inputmode="numeric"], input[name*="email" i], input[name*="phone" i], input[name*="code" i], input[name*="otp" i], input[id*="email" i], input[id*="code" i], input[id*="otp" i], input[maxlength="1"], input[maxlength="6"], input[placeholder*="邮箱"], input[placeholder*="手机"], input[placeholder*="验证码"], input[placeholder*="email" i], input[placeholder*="phone" i], input[placeholder*="code" i], input[aria-label*="邮箱"], input[aria-label*="验证码"], input[aria-label*="email" i], input[aria-label*="code" i]');
     const hasLoginInput = Array.from(loginInputs).some((i) => !i.disabled && !i.readOnly && i.getBoundingClientRect().width > 20);
@@ -953,6 +1031,15 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
     if (!isPrimary || document.readyState !== 'complete') {
       return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
+    }
+    if (host === 'doubao.com' || host.endsWith('.doubao.com')) {
+      if (typeof window.__maamVerifySession === 'function') window.__maamVerifySession();
+      if (!window.__maamAuthCheck || window.__maamAuthCheck.status === 'unknown') {
+        return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
+      }
+      if (window.__maamAuthCheck.status === 'invalid') {
+        return JSON.stringify({ auth: false, loggedOut: true, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
+      }
     }
     if (host === 'cue.im' || host.endsWith('.cue.im')) {
       const hasCueTok = /(?:^|;\s*)(?:cue_session_id|session_id)=[^;]+/.test(document.cookie || '');

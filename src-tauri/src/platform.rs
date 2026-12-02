@@ -923,6 +923,40 @@ pub fn raise_macos_webview_to_front(webview: &tauri::Webview) {
   });
 }
 
+#[cfg(windows)]
+pub fn raise_windows_webview_to_front(webview: &tauri::Webview) {
+  let _ = webview.with_webview(|platform_wv| unsafe {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+      SetWindowPos, HWND_TOP, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+      SWP_NOSIZE,
+    };
+
+    let mut hwnd = HWND::default();
+    if platform_wv.controller().ParentWindow(&mut hwnd).is_ok() && !hwnd.is_invalid() {
+      let _ = SetWindowPos(
+        hwnd,
+        Some(HWND_TOP),
+        0,
+        0,
+        0,
+        0,
+        SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOOWNERZORDER | SWP_NOSIZE,
+      );
+    }
+  });
+}
+
+#[cfg(desktop)]
+pub fn raise_desktop_webview_to_front(webview: &tauri::Webview) {
+  #[cfg(target_os = "macos")]
+  raise_macos_webview_to_front(webview);
+  #[cfg(windows)]
+  raise_windows_webview_to_front(webview);
+  #[cfg(not(any(target_os = "macos", windows)))]
+  let _ = webview;
+}
+
 #[cfg(target_os = "macos")]
 pub async fn is_macos_webview_loading(webview: &tauri::Webview) -> bool {
   let (tx, rx) = tokio::sync::oneshot::channel();
@@ -2152,6 +2186,7 @@ fn is_provider_identity_email(email: &str) -> bool {
     || lower.ends_with("@mail.muse.ai")
     || lower.ends_with("@cue.im")
     || lower.ends_with("@manus.im")
+    || lower.ends_with("@doubao.com")
     || lower.ends_with("@meta.com")
     || lower.ends_with("@facebook.com")
 }
