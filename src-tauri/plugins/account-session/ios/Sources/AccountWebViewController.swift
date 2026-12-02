@@ -791,7 +791,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     if (window.__maamNetHooked) return;
     window.__maamNetHooked = true;
     const initHost = (location.hostname || '').toLowerCase();
-    const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai') || initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im') || initHost === 'doubao.com' || initHost.endsWith('.doubao.com');
+    const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai') || initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im');
     const authCheck = window.__maamAuthCheck || { status: 'unknown', checkedAt: 0, inflight: false };
     window.__maamAuthCheck = authCheck;
     const markAuthInvalid = () => {
@@ -962,21 +962,6 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
             markAuthInvalid();
             return;
           }
-        } else if (initHost === 'doubao.com' || initHost.endsWith('.doubao.com')) {
-          const r = await origFetch.call(window, 'https://www.doubao.com/passport/account/info/v2/?aid=1068172', { credentials: 'include', cache: 'no-store' });
-          if (r && (r.status === 401 || r.status === 403)) { markAuthInvalid(); return; }
-          if (r && r.ok) {
-            const j = await r.json().catch(() => null);
-            const uid = j && j.data && j.data.user_id_str ? String(j.data.user_id_str).trim() : '';
-            if (j && j.message === 'success' && uid) {
-              const nm = String(j.data.screen_name || j.data.name || j.data.mobile || '').trim();
-              if (nm) window.__maamApiEmail = nm;
-              markAuthOk();
-              return;
-            }
-            markAuthInvalid();
-            return;
-          }
         }
         authCheck.checkedAt = Date.now();
       } catch (_) { authCheck.checkedAt = Date.now(); } finally { authCheck.inflight = false; }
@@ -1010,7 +995,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     const host = (location.hostname || '').toLowerCase();
     const path = (location.pathname || '').toLowerCase();
     const isMetaCenter = host === 'accountscenter.meta.com';
-    const isPrimary = host === 'muse.ai' || host.endsWith('.muse.ai') || host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im') || host === 'doubao.com' || host.endsWith('.doubao.com');
+    const isPrimary = host === 'muse.ai' || host.endsWith('.muse.ai') || host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im');
     const isExtLogin = host === 'meta.com' || host.endsWith('.meta.com') || host === 'facebook.com' || host.endsWith('.facebook.com') || host === 'appleid.apple.com';
     const loginInputs = document.querySelectorAll('input[type="email"], input[type="password"], input[type="tel"], input[autocomplete="one-time-code"], input[autocomplete*="email" i], input[inputmode="email"], input[inputmode="numeric"], input[name*="email" i], input[name*="phone" i], input[name*="code" i], input[name*="otp" i], input[id*="email" i], input[id*="code" i], input[id*="otp" i], input[maxlength="1"], input[maxlength="6"], input[placeholder*="邮箱"], input[placeholder*="手机"], input[placeholder*="验证码"], input[placeholder*="email" i], input[placeholder*="phone" i], input[placeholder*="code" i], input[aria-label*="邮箱"], input[aria-label*="验证码"], input[aria-label*="email" i], input[aria-label*="code" i]');
     const hasLoginInput = Array.from(loginInputs).some((i) => !i.disabled && !i.readOnly && i.getBoundingClientRect().width > 20);
@@ -1031,15 +1016,6 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
     if (!isPrimary || document.readyState !== 'complete') {
       return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
-    }
-    if (host === 'doubao.com' || host.endsWith('.doubao.com')) {
-      if (typeof window.__maamVerifySession === 'function') window.__maamVerifySession();
-      if (!window.__maamAuthCheck || window.__maamAuthCheck.status === 'unknown') {
-        return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
-      }
-      if (window.__maamAuthCheck.status === 'invalid') {
-        return JSON.stringify({ auth: false, loggedOut: true, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
-      }
     }
     if (host === 'cue.im' || host.endsWith('.cue.im')) {
       const hasCueTok = /(?:^|;\s*)(?:cue_session_id|session_id)=[^;]+/.test(document.cookie || '');

@@ -1840,4 +1840,39 @@ mod tests {
     assert_eq!(reloaded.store.group_chats[0].thread_bindings, store.group_chats[0].thread_bindings);
   }
 
+  #[test]
+  fn legacy_xiaodou_account_and_group_member_remain_inert() {
+    use crate::providers::ProviderId;
+    let uuid = "00000000-0000-4000-8000-000000000100";
+    assert!(ProviderId::parse("xiaodou").is_none());
+    let legacy_id = ProviderId::parse_stored("xiaodou").expect("read legacy provider ID");
+    assert!(legacy_id.is_retired_legacy());
+    assert!(!legacy_id.is_builtin());
+    assert!(crate::providers::resolve_provider(&legacy_id).is_none());
+    let raw = json!({
+      "version": 1,
+      "accounts": [{ "providerId": "xiaodou", "uuid": uuid, "alias": "Legacy Xiaodou" }],
+      "groupChats": [{ "id": "legacy-xiaodou-group", "name": "Legacy group",
+        "members": [{ "providerId": "xiaodou", "uuid": uuid }],
+        "threadBindings": [{ "member": { "providerId": "xiaodou", "uuid": uuid },
+          "threadUrl": "https://www.doubao.com/chat/legacy-thread", "updatedAtMs": 789 }],
+        "messages": []
+      }]
+    });
+    let (store, _) = migrate_from_value(raw).expect("migrate legacy Xiaodou data");
+    assert_eq!(store.accounts.len(), 1);
+    assert_eq!(store.accounts[0].provider_id, legacy_id);
+    assert_eq!(store.group_chats.len(), 1);
+    assert_eq!(store.group_chats[0].members[0].provider_id, legacy_id);
+    assert_eq!(store.group_chats[0].thread_bindings.len(), 1);
+    assert_eq!(store.group_chats[0].thread_bindings[0].thread_url, "https://www.doubao.com/chat/legacy-thread");
+    let path = std::env::temp_dir().join(format!("maam-xiaodou-storage-test-{}.json", uuid::Uuid::new_v4()));
+    save_store_atomic(&path, &store).expect("save legacy Xiaodou store");
+    let reloaded = load_or_migrate_store(&path);
+    let _ = std::fs::remove_file(path);
+    assert_eq!(reloaded.store.accounts[0].provider_id, legacy_id);
+    assert_eq!(reloaded.store.group_chats[0].members[0].provider_id, legacy_id);
+    assert_eq!(reloaded.store.group_chats[0].thread_bindings[0].thread_url, "https://www.doubao.com/chat/legacy-thread");
+  }
+
 }

@@ -386,7 +386,7 @@ class AccountWebActivity : AppCompatActivity() {
                 if (window.__maamNetHooked) return;
                 window.__maamNetHooked = true;
                 const initHost = (location.hostname || '').toLowerCase();
-                const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai') || initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im') || initHost === 'doubao.com' || initHost.endsWith('.doubao.com');
+                const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai') || initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im');
                 const setQuota = (text, pct) => {
                   if (!text) return;
                   const cleanPct = typeof pct === 'number' && Number.isFinite(pct)
@@ -732,7 +732,7 @@ class AccountWebActivity : AppCompatActivity() {
                 const customBase = isCustom ? baseDomain(customHost) : '';
                 const isPrimary = isCustom
                   ? (matchesDomain(host, customHost) || matchesDomain(host, customBase))
-                  : (host === 'muse.ai' || host.endsWith('.muse.ai') || host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im') || host === 'doubao.com' || host.endsWith('.doubao.com'));
+                  : (host === 'muse.ai' || host.endsWith('.muse.ai') || host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im'));
                 const isExternalLoginHost =
                   host === 'meta.com' || host.endsWith('.meta.com') ||
                   host === 'facebook.com' || host.endsWith('.facebook.com') ||
@@ -805,39 +805,6 @@ class AccountWebActivity : AppCompatActivity() {
                 }
                 if (document.readyState !== 'complete') {
                   return makeLoading();
-                }
-                if (host === 'doubao.com' || host.endsWith('.doubao.com')) {
-                  const dbState = window.__maamDoubaoAuth || (window.__maamDoubaoAuth = { status: 'unknown', checkedAt: 0, inflight: false, name: '', avatar: '' });
-                  const nowTs = Date.now();
-                  if (!dbState.inflight && (!dbState.checkedAt || nowTs - dbState.checkedAt > 8000)) {
-                    dbState.inflight = true;
-                    const fetchFn = window.__maamOrigFetch || window.fetch;
-                    fetchFn.call(window, 'https://www.doubao.com/passport/account/info/v2/?aid=1068172', {
-                      credentials: 'include',
-                      cache: 'no-store'
-                    }).then(r => (r && r.ok ? r.json() : null)).then(j => {
-                      dbState.checkedAt = Date.now();
-                      const uid = j && j.data && j.data.user_id_str ? String(j.data.user_id_str).trim() : '';
-                      if (j && j.message === 'success' && uid) {
-                        dbState.status = 'ok';
-                        dbState.name = String(j.data.screen_name || j.data.name || j.data.mobile || '').trim();
-                        dbState.avatar = String(j.data.avatar_url || '').trim();
-                      } else {
-                        dbState.status = 'invalid';
-                      }
-                    }).catch(() => {
-                      dbState.checkedAt = Date.now();
-                    }).finally(() => {
-                      dbState.inflight = false;
-                    });
-                  }
-                  if (dbState.status === 'invalid') {
-                    return makeLoggedOut();
-                  }
-                  if (dbState.status !== 'ok') {
-                    return makeLoading();
-                  }
-                  return JSON.stringify({ auth: true, loggedOut: false, typed: dbState.name || typed, email: '', avatar: dbState.avatar || '', quotaText: '', quotaPct: null, quotaDetail: '' });
                 }
                 const bad = /^(support|privacy|help|legal|press|noreply|no-reply|info|security|contact|abuse|feedback|sales|terms)@/i;
                 const re = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
@@ -1098,7 +1065,6 @@ class AccountWebActivity : AppCompatActivity() {
         cancelDownloadBannerTimer()
         cancelPendingWebPermissionRequest()
         releaseSessionViews()
-        clearAndroidProxyOverride()
         downloadExecutor.shutdownNow()
         AccountSessionCoordinator.detachActivity(this)
         if (!closingFromManager && isFinishing && spec != null) {
@@ -1141,7 +1107,7 @@ class AccountWebActivity : AppCompatActivity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(if (dark) Color.parseColor("#171E2B") else Color.parseColor("#EDEDED"))
+            setBackgroundColor(if (dark) Color.parseColor("#191919") else Color.parseColor("#EDEDED"))
             setPadding(dp(10), dp(6), dp(12), dp(6))
             minimumHeight = dp(52)
             layoutParams = LinearLayout.LayoutParams(
@@ -1238,7 +1204,7 @@ class AccountWebActivity : AppCompatActivity() {
         val popupHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(if (dark) Color.parseColor("#171E2B") else Color.parseColor("#F2F5FA"))
+            setBackgroundColor(if (dark) Color.parseColor("#191919") else Color.parseColor("#F2F5FA"))
             setPadding(dp(12), dp(6), dp(10), dp(6))
             minimumHeight = dp(48)
             layoutParams = LinearLayout.LayoutParams(
@@ -1920,7 +1886,6 @@ class AccountWebActivity : AppCompatActivity() {
 
     fun closeAndFinishFromManager(keepPage: Boolean = false) {
         closingFromManager = true
-        clearAndroidProxyOverride()
         releaseSessionViews(keepPage)
         if (!isFinishing) {
             finish()
@@ -1930,7 +1895,6 @@ class AccountWebActivity : AppCompatActivity() {
     private fun returnToAccountList() {
         val spec = currentSpec
         closingFromManager = true
-        clearAndroidProxyOverride()
         releaseSessionViews(keepPage = true)
         if (spec != null) {
             AccountSessionCoordinator.emitActivityClosed(spec.switchSeq, spec.viewInstanceId)

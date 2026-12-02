@@ -2186,7 +2186,6 @@ fn is_provider_identity_email(email: &str) -> bool {
     || lower.ends_with("@mail.muse.ai")
     || lower.ends_with("@cue.im")
     || lower.ends_with("@manus.im")
-    || lower.ends_with("@doubao.com")
     || lower.ends_with("@meta.com")
     || lower.ends_with("@facebook.com")
 }

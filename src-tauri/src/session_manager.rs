@@ -40,7 +40,6 @@ const REVIEW_FALLBACK_CHAR_LIMIT: usize = 4500;
 const AUTO_ROUTE_STICKY_MAX_USED_PCT: u8 = 85;
 #[cfg_attr(not(desktop), allow(dead_code))]
 const AUTO_ROUTE_COOLDOWN_MS: u64 = 120_000;
-#[cfg(desktop)]
 const LEFT_PANE_WIDTH: f64 = 380.0;
 #[cfg(desktop)]
 const MAX_WARM_DESKTOP_VIEWS: usize = 10;
@@ -3754,28 +3753,7 @@ pub struct AccountPageError {
   pub message: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct XiaodouQrStartResult {
-  pub token: String,
-  pub qr_data_url: String,
-  pub expire_time: i64,
-}
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct XiaodouQrPollResult {
-  pub status: String,
-  pub message: Option<String>,
-  pub snapshot: Option<ManagerSnapshot>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct XiaodouSmsSendResponse {
-  pub retry_after_secs: u64,
-  pub message: String,
-}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -4042,7 +4020,6 @@ struct InnerState {
   cookie_identity_hints: HashMap<AccountKey, String>,
   pending_external_auth: Option<PendingExternalAuth>,
   cue_browser_waiting_uuid: Option<String>,
-  xiaodou_sms_pre_cookies: HashMap<String, Vec<platform::ImportedCookieSpec>>,
   notice: Option<String>,
   modal_active: bool,
   #[cfg_attr(not(desktop), allow(dead_code))]
@@ -4093,7 +4070,7 @@ pub struct ScanQrResult {
   pub cancelled: bool,
 }
 
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 #[derive(Default)]
 struct PendingCueLoginState {
   nonces: HashMap<
@@ -4334,7 +4311,7 @@ pub struct SessionManager {
   recent_downloads: std::sync::Mutex<HashMap<u64, PathBuf>>,
   #[cfg(desktop)]
   group_worker_semaphore: Arc<tokio::sync::Semaphore>,
-  #[cfg(desktop)]
+  #[cfg(any(desktop, target_os = "android"))]
   cue_login_state: std::sync::Mutex<PendingCueLoginState>,
   direct_inflight_cancels:
     std::sync::Mutex<HashMap<(ProviderId, String, String), tokio::sync::oneshot::Sender<()>>>,
@@ -4371,7 +4348,7 @@ impl SessionManager {
       recent_downloads: std::sync::Mutex::new(HashMap::new()),
       #[cfg(desktop)]
       group_worker_semaphore: Arc::new(tokio::sync::Semaphore::new(GROUP_MAX_CONCURRENT_WORKERS)),
-      #[cfg(desktop)]
+      #[cfg(any(desktop, target_os = "android"))]
       cue_login_state: std::sync::Mutex::new(PendingCueLoginState::default()),
       direct_inflight_cancels: std::sync::Mutex::new(HashMap::new()),
       inner: Mutex::new(InnerState {
@@ -4400,7 +4377,6 @@ impl SessionManager {
         cookie_identity_hints: HashMap::new(),
         pending_external_auth: None,
         cue_browser_waiting_uuid: None,
-        xiaodou_sms_pre_cookies: HashMap::new(),
         notice: loaded.startup_notice,
         modal_active: false,
         desktop_drawer_open: false,
@@ -6864,8 +6840,9 @@ impl SessionManager {
     .await
   }
 
-  #[cfg(desktop)]
+  #[cfg(any(desktop, target_os = "android"))]
   async fn handle_cue_desktop_callback(self: &Arc<Self>, app: &AppHandle, callback_url: &str) {
+    #[cfg(desktop)]
     platform::focus_main_window(app);
 
     let parsed_nonce = url::Url::parse(callback_url)
@@ -6912,6 +6889,7 @@ impl SessionManager {
       Ok(token) => self.apply_cue_token_and_verify(app, &target_uuid, &token).await,
       Err(err) => Err(err),
     };
+    #[cfg(desktop)]
     platform::focus_main_window(app);
 
     if let Err(ref err_msg) = res {
@@ -7313,463 +7291,6 @@ impl SessionManager {
     Ok(self.get_snapshot().await)
   }
 
-  pub async fn start_xiaodou_qr_login(
-    &self,
-    raw_uuid: &str,
-  ) -> Result<XiaodouQrStartResult, String> {
-    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "Invalid account UUID".to_string())?;
-    let proxy_url = {
-      let locked = self.inner.lock().await;
-      let acc = locked
-        .store
-        .accounts
-        .iter()
-        .find(|a| a.provider_id.is_xiaodou() && a.uuid == uuid)
-        .ok_or_else(|| "Xiaodou account not found".to_string())?;
-      Self::resolve_account_effective_proxy(&locked.store, acc)?
-    };
-    let qr = crate::protocol_xiaodou::create_qr_login(proxy_url.as_ref()).await?;
-    Ok(XiaodouQrStartResult {
-      token: qr.token,
-      qr_data_url: qr.qr_data_url,
-      expire_time: qr.expire_time,
-    })
-  }
-  pub async fn poll_xiaodou_qr_login(
-    self: &Arc<Self>,
-    app: &AppHandle,
-    raw_uuid: &str,
-    token: &str,
-  ) -> Result<XiaodouQrPollResult, String> {
-    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "Invalid account UUID".to_string())?;
-    let key = AccountKey {
-      provider_id: ProviderId::xiaodou(),
-      uuid: uuid.clone(),
-    };
-    let (proxy_url, proxy_raw, profile_dir) = {
-      let locked = self.inner.lock().await;
-      let acc = locked
-        .store
-        .accounts
-        .iter()
-        .find(|a| a.provider_id.is_xiaodou() && a.uuid == uuid)
-        .ok_or_else(|| "Xiaodou account not found".to_string())?;
-      let proxy_url = Self::resolve_account_effective_proxy(&locked.store, acc)?;
-      (
-        proxy_url,
-        acc.proxy_url.clone().unwrap_or_default(),
-        locked.app_data_dir.join("profiles").join(&uuid),
-      )
-    };
-    match crate::protocol_xiaodou::poll_qr_login(proxy_url.as_ref(), token).await {
-      crate::protocol_xiaodou::XiaodouQrPollOutcome::New => Ok(XiaodouQrPollResult {
-        status: "new".to_string(),
-        message: None,
-        snapshot: None,
-      }),
-      crate::protocol_xiaodou::XiaodouQrPollOutcome::Scanned => Ok(XiaodouQrPollResult {
-        status: "scanned".to_string(),
-        message: None,
-        snapshot: None,
-      }),
-      crate::protocol_xiaodou::XiaodouQrPollOutcome::Expired => Ok(XiaodouQrPollResult {
-        status: "expired".to_string(),
-        message: Some("QR code expired. Refresh and try again.".to_string()),
-        snapshot: None,
-      }),
-      crate::protocol_xiaodou::XiaodouQrPollOutcome::Refused => Ok(XiaodouQrPollResult {
-        status: "refused".to_string(),
-        message: Some("QR login was canceled on your phone.".to_string()),
-        snapshot: None,
-      }),
-      crate::protocol_xiaodou::XiaodouQrPollOutcome::Error(err) => Ok(XiaodouQrPollResult {
-        status: "error".to_string(),
-        message: Some(err),
-        snapshot: None,
-      }),
-      crate::protocol_xiaodou::XiaodouQrPollOutcome::Confirmed { cookies } => {
-        let cookie_hdr = cookies
-          .iter()
-          .map(|c| format!("{}={}", c.name, c.value))
-          .collect::<Vec<_>>()
-          .join("; ");
-        if crate::protocol_xiaodou::extract_xiaodou_session(&cookie_hdr).is_none() {
-          return Ok(XiaodouQrPollResult {
-            status: "error".to_string(),
-            message: Some("QR login was confirmed, but no valid Xiaodou session cookie was received. Try again or paste a cookie.".to_string()),
-            snapshot: None,
-          });
-        }
-        let entry_url =
-          Url::parse("https://www.doubao.com/").map_err(|_| "Invalid Xiaodou URL".to_string())?;
-        let win_cold_summary = self
-          .write_imported_cookies_to_store(app, &key, &entry_url, &proxy_raw, &profile_dir, &cookies)
-          .await?;
-        #[cfg(desktop)]
-        if let Some(summary) = win_cold_summary {
-          self.apply_cookie_expiry_summary(app, &key, summary).await;
-        }
-        #[cfg(not(desktop))]
-        let _ = win_cold_summary;
-        let snap = self.refresh_lightweight_account_status(app, key, true).await?;
-        Ok(XiaodouQrPollResult {
-          status: "confirmed".to_string(),
-          message: None,
-          snapshot: Some(snap),
-        })
-      }
-    }
-  }
-  pub async fn logout_xiaodou_account(
-    self: &Arc<Self>,
-    app: &AppHandle,
-    raw_uuid: &str,
-  ) -> Result<ManagerSnapshot, String> {
-    if let Some(uuid) = normalize_uuid(raw_uuid) {
-      let mut locked = self.inner.lock().await;
-      locked.xiaodou_sms_pre_cookies.remove(&uuid);
-    }
-    self.clear_account_data(app, "xiaodou", raw_uuid).await
-  }
-  pub async fn send_xiaodou_sms_code(
-    &self,
-    raw_uuid: &str,
-    mobile: &str,
-  ) -> Result<XiaodouSmsSendResponse, String> {
-    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "Invalid account UUID".to_string())?;
-    let proxy_url = {
-      let locked = self.inner.lock().await;
-      let acc = locked
-        .store
-        .accounts
-        .iter()
-        .find(|a| a.provider_id.is_xiaodou() && a.uuid == uuid)
-        .ok_or_else(|| "Xiaodou account not found".to_string())?;
-      Self::resolve_account_effective_proxy(&locked.store, acc)?
-    };
-    let sent = crate::protocol_xiaodou::send_sms_code(proxy_url.as_ref(), mobile).await?;
-    {
-      let mut locked = self.inner.lock().await;
-      if sent.session_cookies.is_empty() {
-        locked.xiaodou_sms_pre_cookies.remove(&uuid);
-      } else {
-        locked
-          .xiaodou_sms_pre_cookies
-          .insert(uuid, sent.session_cookies);
-      }
-    }
-    Ok(XiaodouSmsSendResponse {
-      retry_after_secs: sent.retry_after_secs,
-      message: "Verification code sent. Check your SMS messages.".to_string(),
-    })
-  }
-  pub async fn login_xiaodou_sms_code(
-    self: &Arc<Self>,
-    app: &AppHandle,
-    raw_uuid: &str,
-    mobile: &str,
-    code: &str,
-  ) -> Result<ManagerSnapshot, String> {
-    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "Invalid account UUID".to_string())?;
-    let key = AccountKey {
-      provider_id: ProviderId::xiaodou(),
-      uuid: uuid.clone(),
-    };
-    let (proxy_url, proxy_raw, profile_dir, pre_cookies) = {
-      let locked = self.inner.lock().await;
-      let acc = locked
-        .store
-        .accounts
-        .iter()
-        .find(|a| a.provider_id.is_xiaodou() && a.uuid == uuid)
-        .ok_or_else(|| "Xiaodou account not found".to_string())?;
-      let proxy_url = Self::resolve_account_effective_proxy(&locked.store, acc)?;
-      let pre = locked
-        .xiaodou_sms_pre_cookies
-        .get(&uuid)
-        .cloned()
-        .unwrap_or_default();
-      (
-        proxy_url,
-        acc.proxy_url.clone().unwrap_or_default(),
-        locked.app_data_dir.join("profiles").join(&uuid),
-        pre,
-      )
-    };
-    let res = crate::protocol_xiaodou::verify_sms_login(
-      proxy_url.as_ref(),
-      mobile,
-      code,
-      &pre_cookies,
-    )
-    .await?;
-    {
-      let mut locked = self.inner.lock().await;
-      locked.xiaodou_sms_pre_cookies.remove(&uuid);
-    }
-    let entry_url =
-      Url::parse("https://www.doubao.com/").map_err(|_| "Invalid Xiaodou URL".to_string())?;
-    let win_cold_summary = self
-      .write_imported_cookies_to_store(
-        app,
-        &key,
-        &entry_url,
-        &proxy_raw,
-        &profile_dir,
-        &res.cookies,
-      )
-      .await?;
-    #[cfg(desktop)]
-    if let Some(summary) = win_cold_summary {
-      self.apply_cookie_expiry_summary(app, &key, summary).await;
-    }
-    #[cfg(not(desktop))]
-    let _ = win_cold_summary;
-    self.refresh_lightweight_account_status(app, key, true).await
-  }
-  pub async fn open_xiaodou_sso_login(
-    self: &Arc<Self>,
-    app: &AppHandle,
-    raw_uuid: &str,
-  ) -> Result<ManagerSnapshot, String> {
-    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "Invalid account UUID".to_string())?;
-    let parsed_uuid = Uuid::parse_str(&uuid).map_err(|err| format!("Invalid UUID: {err}"))?;
-    let key = AccountKey {
-      provider_id: ProviderId::xiaodou(),
-      uuid: uuid.clone(),
-    };
-    let sso_url =
-      Url::parse("https://accounts.doubao.com/").map_err(|_| "Invalid Xiaodou authentication URL".to_string())?;
-    let spec = resolve_provider(&key.provider_id)
-      .ok_or_else(|| "Service configuration not found".to_string())?;
-
-    let (proxy_url, timezone, profile_dir, account) = {
-      let locked = self.inner.lock().await;
-      let acc = locked
-        .store
-        .accounts
-        .iter()
-        .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
-        .ok_or_else(|| "Xiaodou account not found".to_string())?
-        .clone();
-      let proxy_url = Self::resolve_account_effective_proxy(&locked.store, &acc)?;
-      let profile_dir = locked.app_data_dir.join("profiles").join(&uuid);
-      (proxy_url, acc.timezone.clone(), profile_dir, acc)
-    };
-
-    #[cfg(desktop)]
-    {
-      let _ = account;
-      let label = format!("xiaodou-sso-{uuid}");
-      if let Some(existing) = app.get_webview_window(&label) {
-        let _ = existing.unminimize();
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        return Ok(self.get_snapshot().await);
-      }
-      let _ = std::fs::create_dir_all(&profile_dir);
-
-      let spec_nav = spec.clone();
-      let mut builder = tauri::WebviewWindowBuilder::new(
-        app,
-        &label,
-        tauri::WebviewUrl::External(sso_url),
-      )
-      .title("Xiaodou · Phone number and verification code login")
-      .inner_size(460.0, 660.0)
-      .resizable(true)
-      .center()
-      .disable_drag_drop_handler()
-      .on_navigation(move |nav_url| {
-        matches!(
-          classify_top_level_url(&spec_nav, nav_url, true),
-          NavigationDecision::AllowBlank | NavigationDecision::AllowHttps
-        )
-      });
-
-      if let Some(ref tz) = timezone {
-        builder = builder.initialization_script(platform::build_timezone_override_init_js(tz));
-      }
-
-      #[cfg(target_os = "macos")]
-      {
-        let _ = &profile_dir;
-        builder = builder
-          .data_store_identifier(*parsed_uuid.as_bytes())
-          .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15");
-      }
-
-      #[cfg(not(target_os = "macos"))]
-      {
-        let _ = &parsed_uuid;
-        builder = builder.data_directory(profile_dir.clone());
-      }
-
-      #[cfg(windows)]
-      if let Some(ref upstream) = proxy_url {
-        let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream)?;
-        builder = if effective.port().is_some() {
-          builder.proxy_url(effective)
-        } else {
-          builder.additional_browser_args(&platform::windows_proxy_browser_args(&effective))
-        };
-      }
-
-      let popup = builder
-        .build()
-        .map_err(|err| format!("Failed to open the official Xiaodou authentication window: {err}"))?;
-      let _ = popup.show();
-      let _ = popup.set_focus();
-
-      #[cfg(target_os = "macos")]
-      if let Some(wv) = app.get_webview(&label) {
-        let _ = platform::configure_desktop_proxy(&wv, proxy_url.clone()).await;
-      }
-
-      #[cfg(not(target_os = "macos"))]
-      let _ = &proxy_url;
-
-      let mgr = Arc::clone(self);
-      let app_bg = app.clone();
-      let label_bg = label.clone();
-      let key_bg = key.clone();
-      tauri::async_runtime::spawn(async move {
-        for _ in 0..500 {
-          tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
-          if app_bg.get_webview_window(&label_bg).is_none() {
-            break;
-          }
-          #[cfg(windows)]
-          let cookie_hdr_opt = if let Some(wv) = app_bg.get_webview(&label_bg) {
-            if let Ok(doubao_url) = Url::parse("https://www.doubao.com/") {
-              Self::read_windows_webview_cookies(wv, doubao_url)
-                .await
-                .ok()
-                .map(|(h, _)| h)
-            } else {
-              None
-            }
-          } else {
-            mgr.read_xiaodou_cookie_header_for_key(&app_bg, &key_bg).await.ok()
-          };
-          #[cfg(not(windows))]
-          let cookie_hdr_opt = mgr.read_xiaodou_cookie_header_for_key(&app_bg, &key_bg).await.ok();
-
-          if let Some(hdr) = cookie_hdr_opt {
-            if crate::protocol_xiaodou::extract_xiaodou_session(&hdr).is_some() {
-              if let Some(w) = app_bg.get_webview_window(&label_bg) {
-                let _ = w.close();
-              }
-              tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-              let _ = mgr.refresh_lightweight_account_status(&app_bg, key_bg.clone(), true).await;
-              break;
-            }
-          }
-        }
-      });
-
-      return Ok(self.get_snapshot().await);
-    }
-
-    #[cfg(mobile)]
-    {
-      let _ = (parsed_uuid, profile_dir);
-      let caps = crate::platform::mobile::check_capabilities(app).await?;
-      if !caps.multi_profile_supported {
-        return Err("This device's system WebView does not support isolated sessions".to_string());
-      }
-      let expected_seq = self.current_seq.fetch_add(1, Ordering::SeqCst) + 1;
-      let view_instance_id = self.view_counter.fetch_add(1, Ordering::SeqCst);
-      {
-        let mut locked = self.inner.lock().await;
-        locked.active_slot = Some(ActiveSessionSlot {
-          account_key: key.clone(),
-          view_instance_id,
-          switch_seq: expected_seq,
-          committed: false,
-        });
-      }
-      let timezone_init_script = timezone
-        .as_deref()
-        .map(platform::build_timezone_override_init_js);
-      let resolved_mobile_proxy = proxy_url
-        .as_ref()
-        .and_then(|upstream| crate::proxy_bridge::resolve_local_http_proxy(upstream).ok())
-        .map(|u| platform::format_account_proxy(&u));
-      let payload = crate::platform::mobile::OpenMobileAccountPayload {
-        provider_id: account.provider_id.as_str().to_string(),
-        provider_name: spec.info.short_name,
-        uuid: account.uuid.clone(),
-        alias: account.alias.clone(),
-        auto_alias: account.auto_alias,
-        entry_url: sso_url.to_string(),
-        allowed_hosts: spec.allowed_hosts,
-        proxy_url: resolved_mobile_proxy,
-        timezone,
-        timezone_init_script,
-        switch_seq: expected_seq,
-        view_instance_id,
-        is_cold_start: false,
-      };
-      if let Err(err) = crate::platform::mobile::open_account_session(app, payload).await {
-        let mut locked = self.inner.lock().await;
-        if locked
-          .active_slot
-          .as_ref()
-          .is_some_and(|s| s.switch_seq == expected_seq && s.view_instance_id == view_instance_id)
-        {
-          locked.active_slot = None;
-        }
-        return Err(format!("Failed to open the official Xiaodou authentication page: {err}"));
-      }
-
-      let mgr = Arc::clone(self);
-      let app_bg = app.clone();
-      let key_bg = key.clone();
-      tauri::async_runtime::spawn(async move {
-        for _ in 0..400 {
-          tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-          let still_active = {
-            let locked = mgr.inner.lock().await;
-            locked.active_slot.as_ref().is_some_and(|s| {
-              s.switch_seq == expected_seq && s.view_instance_id == view_instance_id
-            })
-          };
-          if !still_active {
-            break;
-          }
-          if let Ok(hdr) = mgr.read_xiaodou_cookie_header_for_key(&app_bg, &key_bg).await {
-            if crate::protocol_xiaodou::extract_xiaodou_session(&hdr).is_some() {
-              let _ = crate::platform::mobile::close_active_session(&app_bg, expected_seq).await;
-              tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-              let _ = mgr.refresh_lightweight_account_status(&app_bg, key_bg.clone(), true).await;
-              break;
-            }
-          }
-        }
-      });
-
-      return Ok(self.get_snapshot().await);
-    }
-
-    #[cfg(not(any(desktop, mobile)))]
-    {
-      let _ = (app, parsed_uuid, sso_url, spec, proxy_url, timezone, profile_dir, account);
-      Err("Opening the Xiaodou authentication window is not supported on this platform".to_string())
-    }
-  }
-  pub async fn check_xiaodou_login_status(
-    self: &Arc<Self>,
-    app: &AppHandle,
-    raw_uuid: &str,
-  ) -> Result<ManagerSnapshot, String> {
-    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "Invalid account UUID".to_string())?;
-    let key = AccountKey {
-      provider_id: ProviderId::xiaodou(),
-      uuid,
-    };
-    self.refresh_lightweight_account_status(app, key, true).await
-  }
   async fn read_multi_host_cookie_header(
     &self,
     app: &AppHandle,
@@ -7829,19 +7350,6 @@ impl SessionManager {
       let _ = (app, key, hosts);
       Ok(String::new())
     }
-  }
-  async fn read_xiaodou_cookie_header_for_key(&self, app: &AppHandle, key: &AccountKey) -> Result<String, String> {
-    self
-      .read_multi_host_cookie_header(
-        app,
-        key,
-        vec![
-          "doubao.com".to_string(),
-          "www.doubao.com".to_string(),
-          "api-normal.doubao.com".to_string(),
-        ],
-      )
-      .await
   }
   pub async fn logout_cue_account(
     self: &Arc<Self>,
@@ -13288,6 +12796,7 @@ impl SessionManager {
         switch_seq,
         view_instance_id,
         reason,
+        ..
       } => {
         let (cue_uuid_opt, snap) = {
           let mut locked = self.inner.lock().await;
@@ -13374,6 +12883,19 @@ impl SessionManager {
             view_instance_id,
           )
           .await;
+      }
+      MobileSessionEvent::OAuthCallback { url } => {
+        #[cfg(target_os = "android")]
+        {
+          let trimmed = url.trim().to_string();
+          if let Ok(parsed) = url::Url::parse(&trimmed) {
+            if matches!(parsed.scheme(), "cue" | "cuedev") {
+              self.handle_cue_desktop_callback(app, &trimmed).await;
+            }
+          }
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = url;
       }
     }
   }

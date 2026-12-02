@@ -228,157 +228,6 @@ let cueTokenDraft = "";
 let cueStageError = "";
 let cueShowTokenPaste = false;
 let cueDirectSending = false;
-type XiaodouQrState = {
-  uuid: string;
-  token: string;
-  qrDataUrl: string;
-  status: "loading" | "new" | "scanned" | "confirmed" | "expired" | "refused" | "error";
-  message?: string;
-};
-let xiaodouQrState: XiaodouQrState | null = null;
-let xiaodouQrPollTimer: number | null = null;
-let xiaodouQrPollingInflight = false;
-let xiaodouCookieDraft = "";
-let xiaodouLoginTab: "sms" | "qr" | "cookie" = "sms";
-let xiaodouSmsHint = "";
-
-function clearXiaodouAuthDrafts(): void {
-  stopXiaodouQrPolling();
-  xiaodouQrState = null;
-  xiaodouCookieDraft = "";
-  xiaodouSmsHint = "";
-}
-
-function stopXiaodouQrPolling(): void {
-  if (xiaodouQrPollTimer !== null) {
-    window.clearInterval(xiaodouQrPollTimer);
-    xiaodouQrPollTimer = null;
-  }
-  xiaodouQrPollingInflight = false;
-}
-
-async function loadXiaodouQrCode(uuid: string): Promise<void> {
-  stopXiaodouQrPolling();
-  xiaodouQrState = {
-    uuid,
-    token: "",
-    qrDataUrl: "",
-    status: "loading",
-  };
-  rerenderPreservingScroll();
-  try {
-    const res = await invoke<{ token: string; qrDataUrl: string; expireTime: number }>(
-      "start_xiaodou_qr_login",
-      { uuid }
-    );
-    if (xiaodouQrState?.uuid !== uuid) return;
-    xiaodouQrState = {
-      uuid,
-      token: res.token,
-      qrDataUrl: res.qrDataUrl,
-      status: "new",
-    };
-    rerenderPreservingScroll();
-  } catch (err) {
-    if (xiaodouQrState?.uuid !== uuid) return;
-    xiaodouQrState = {
-      uuid,
-      token: "",
-      qrDataUrl: "",
-      status: "error",
-      message: String(err),
-    };
-    rerenderPreservingScroll();
-  }
-}
-
-function ensureXiaodouQrLifecycle(
-  target:
-    | {
-        providerId: ProviderId;
-        uuid: string;
-        account?: AccountRecord;
-      }
-    | null
-): void {
-  const needsQr = Boolean(
-    target &&
-      target.providerId === "xiaodou" &&
-      target.account &&
-      target.account.authState !== "authenticated" &&
-      xiaodouLoginTab === "qr"
-  );
-  if (!needsQr || !target) {
-    stopXiaodouQrPolling();
-    return;
-  }
-  const uuid = target.uuid;
-  if (!xiaodouQrState || xiaodouQrState.uuid !== uuid) {
-    void loadXiaodouQrCode(uuid);
-    return;
-  }
-  if (xiaodouQrState.status !== "new" && xiaodouQrState.status !== "scanned") {
-    stopXiaodouQrPolling();
-    return;
-  }
-  if (xiaodouQrPollTimer !== null) {
-    return;
-  }
-  xiaodouQrPollTimer = window.setInterval(async () => {
-    if (
-      xiaodouQrPollingInflight ||
-      !xiaodouQrState ||
-      xiaodouQrState.uuid !== uuid ||
-      !xiaodouQrState.token ||
-      (xiaodouQrState.status !== "new" && xiaodouQrState.status !== "scanned")
-    ) {
-      return;
-    }
-    xiaodouQrPollingInflight = true;
-    const tok = xiaodouQrState.token;
-    try {
-      const res = await invoke<{
-        status: "new" | "scanned" | "confirmed" | "expired" | "refused" | "error";
-        message?: string | null;
-        snapshot?: ManagerSnapshot | null;
-      }>("poll_xiaodou_qr_login", { uuid, token: tok });
-      if (!xiaodouQrState || xiaodouQrState.uuid !== uuid || xiaodouQrState.token !== tok) {
-        return;
-      }
-      if (res.status === "confirmed") {
-        clearXiaodouAuthDrafts();
-        cueStageError = "";
-        if (res.snapshot) {
-          snapshot = res.snapshot;
-        }
-        rerenderPreservingScroll();
-        return;
-      }
-      const changed =
-        xiaodouQrState.status !== res.status ||
-        (xiaodouQrState.message ?? "") !== (res.message ?? "");
-      xiaodouQrState.status = res.status;
-      if (res.message !== undefined) {
-        xiaodouQrState.message = res.message ?? undefined;
-      }
-      if (res.status === "expired" || res.status === "refused" || res.status === "error") {
-        stopXiaodouQrPolling();
-      }
-      if (changed) {
-        rerenderPreservingScroll();
-      }
-    } catch (err) {
-      stopXiaodouQrPolling();
-      if (xiaodouQrState && xiaodouQrState.uuid === uuid) {
-        xiaodouQrState.status = "error";
-        xiaodouQrState.message = String(err);
-        rerenderPreservingScroll();
-      }
-    } finally {
-      xiaodouQrPollingInflight = false;
-    }
-  }, 2000);
-}
 let directSearchOpen = false;
 let directSearchQuery = "";
 let groupSearchOpen = false;
@@ -400,7 +249,6 @@ type ProviderLogoSpec = { src: string; fullBleed: boolean; monoDark?: boolean };
 const PROVIDER_LOGOS: Record<string, ProviderLogoSpec> = {
   muse: { src: "/logos/muse.png", fullBleed: true },
   cue: { src: "/logos/cue.png", fullBleed: true },
-  xiaodou: { src: "/logos/xiaodou.png", fullBleed: true },
 };
 
 const GROUP_SKILL_PRESETS: Array<Omit<GroupSharedSkill, "id" | "enabled">> = [
@@ -581,6 +429,7 @@ let optimisticSwitching: AccountKey | null = null;
 let busy = false;
 let viewMode: "provider" | "groups" = "provider";
 let mobileGroupListOpen = false;
+let mobileGroupToolbarCollapsed = false;
 type MobileTab = "messages" | "contacts" | "me";
 let mobileTab: MobileTab = "messages";
 let mobileQuickMenuOpen = false;
@@ -1146,9 +995,7 @@ function renderGroupAvatarGrid(
             ? "hark"
             : pid === "muse"
               ? "muse"
-              : pid === "xiaodou"
-                ? "xiaodou"
-                : pid === "api" || pid === "cli"
+              : pid === "api" || pid === "cli"
                   ? "ext"
                   : "default";
       return `<span class="wx-gg-cell ${tone}">${escapeHtml(ch.toUpperCase())}</span>`;
@@ -2007,7 +1854,7 @@ function renderDesktopDetailDrawer(
             <span class="wx-drawer-name">${escapeHtml(acc.alias)}</span>
             <span class="wx-brand-tag">${escapeHtml(prov?.shortName ?? acc.providerId)}</span>
           </div>
-          <div class="wx-drawer-kv"><span>Run mode</span><strong>${acc.providerId === "cue" || acc.providerId === "xiaodou" ? "⚡ Pure native protocol" : lightweight ? "⚡ Lightweight native protocol" : "Isolated web mode"}</strong></div>
+          <div class="wx-drawer-kv"><span>Run mode</span><strong>${acc.providerId === "cue" ? "⚡ Pure native protocol" : lightweight ? "⚡ Lightweight native protocol" : "Isolated web mode"}</strong></div>
           <div class="wx-drawer-kv"><span>Account status</span><strong class="${presence.state === "offline" || presence.state === "limited" ? "text-warn" : ""}">${escapeHtml(presence.label)}${presence.resetText ? ` (${escapeHtml(presence.resetText)})` : ""}</strong></div>
           ${cookieExp ? `<div class="wx-drawer-kv"><span>Cookie</span><strong class="${cookieExp.tone === "critical" || cookieExp.tone === "expired" ? "text-warn" : ""}" title="${escapeHtml(cookieExp.tooltip)}">${escapeHtml(cookieExp.shortText)}</strong></div>` : ""}
         </div>
@@ -2050,11 +1897,6 @@ function renderDesktopDetailDrawer(
               ? `<button id="cue-browser-login-btn" class="wx-drawer-btn" type="button" ${cueStageBusy ? "disabled" : ""}>Reauthorize</button>
                  <button id="cue-toggle-paste-btn" class="wx-drawer-btn" type="button">Paste token / cookie</button>
                  <button id="cue-logout-btn" class="wx-drawer-btn danger" type="button" ${cueStageBusy ? "disabled" : ""}>Sign out</button>`
-              : ""
-          }
-          ${
-            acc.providerId === "xiaodou"
-              ? `<button id="xiaodou-logout-btn" class="wx-drawer-btn danger" type="button" ${cueStageBusy ? "disabled" : ""}>Sign out</button>`
               : ""
           }
           <button class="wx-drawer-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">Remove account</button>
@@ -3320,7 +3162,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   .map((acc) => {
                     const key = `${acc.providerId}:${acc.uuid}`;
                     const checked = selectedKeySet.has(key.toLowerCase());
-                    const providerLabel = acc.providerId === "muse" ? "Muse" : acc.providerId === "cue" ? "Cue" : acc.providerId === "xiaodou" ? "Xiaodou" : acc.providerId;
+                    const providerLabel = acc.providerId === "muse" ? "Muse" : acc.providerId === "cue" ? "Cue" : acc.providerId;
                     const authLabel = acc.authState === "authenticated" ? "Signed in" : "Not signed in";
                     return `
                       <label class="sync-account-pick-item">
@@ -4996,14 +4838,6 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             ${hasUpdate ? `<span class="me-update-badge">v${escapeHtml(updateState.result!.latestVersion)}</span>` : ""}
             <span class="me-cell-arrow">›</span>
           </button>
-          <button id="community-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${ICON_COMMUNITY}</span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">AI community</span>
-              <span class="me-cell-sub">QQ group 1134249277 · Feedback and discussion</span>
-            </span>
-            <span class="me-cell-arrow">›</span>
-          </button>
         </div>
       </div>
     </div>
@@ -5152,7 +4986,6 @@ function renderDownloadToast(): string {
 
 function usesNativeDirectStage(acc: AccountRecord | undefined): boolean {
   if (!acc) return false;
-  if (acc.providerId === "xiaodou") return true;
   if (acc.authState !== "authenticated") return false;
   return (
     acc.providerId === "cue" ||
@@ -5565,8 +5398,7 @@ function renderNativeDirectStageCard(
   isModal: boolean
 ): string {
   const isCue = acc.providerId === "cue";
-  const isXiaodou = acc.providerId === "xiaodou";
-  const isPureNative = isCue || isXiaodou;
+  const isPureNative = isCue;
   const supportsNativeSheet =
     state.platform === "macos" ||
     state.platform === "windows" ||
@@ -5645,7 +5477,7 @@ function renderNativeDirectStageCard(
     const presence = resolveAccountPresence(state, acc);
     const presenceDotHtml = `<span class="wx-hdr-presence ${presence.state}" title="${escapeHtml(presence.label)}"></span>`;
     const modeSegHtml = isPureNative
-      ? `<span class="wx-stage-mode-pill proto" title="${isCue ? "Cue" : "Xiaodou"} native protocol channel">⚡ Native protocol</span>`
+      ? `<span class="wx-stage-mode-pill proto" title="Cue native protocol channel">⚡ Native protocol</span>`
       : `
         <div class="wx-mode-seg" role="group" aria-label="Chat mode">
           <span class="wx-mode-opt active">⚡ Protocol</span>
@@ -5692,90 +5524,6 @@ function renderNativeDirectStageCard(
         ? `<button id="cue-logout-btn" class="btn danger-outline" type="button" ${cueStageBusy ? "disabled" : ""}>Sign out</button>`
         : "",
     });
-  }
-
-  if (isXiaodou) {
-    const qr = xiaodouQrState?.uuid === acc.uuid ? xiaodouQrState : null;
-    const qrStatus = qr?.status ?? "loading";
-    const qrFailed = qrStatus === "expired" || qrStatus === "refused" || qrStatus === "error";
-    const qrStatusLabel =
-      qrStatus === "scanned"
-        ? "QR code scanned. Confirm sign-in on your phone."
-        : qrStatus === "confirmed"
-          ? "Syncing Xiaodou account…"
-          : qr?.message || (qrStatus === "loading" ? "Getting Xiaodou sign-in QR code…" : "Scan with the Douyin, Doubao, or Xiaodou app on your phone");
-    const smsTabHtml = `
-      <div class="xiaodou-sms-form">
-        <div class="cue-stage-desc" style="margin:0;">Click below to open Xiaodou’s official secure sign-in window. Sign in with your phone number and verification code; the window will close automatically and switch to native Xiaodou chat.</div>
-        ${xiaodouSmsHint ? `<div id="xiaodou-sms-hint" class="xiaodou-sms-hint">${escapeHtml(xiaodouSmsHint)}</div>` : ""}
-        <div class="cue-stage-actions">
-          <button id="xiaodou-sso-login-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>Sign in with phone number + verification code</button>
-          <button id="xiaodou-check-login-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>Signed in? Sync now</button>
-        </div>
-      </div>
-    `;
-    const qrTabHtml = `
-      <div class="xiaodou-qr-wrap">
-        <div class="xiaodou-qr-box">
-          ${
-            qr?.qrDataUrl
-              ? `<img src="${escapeHtml(qr.qrDataUrl)}" alt="Xiaodou sign-in QR code" class="xiaodou-qr-img" draggable="false" />`
-              : `<div class="xiaodou-qr-loading"><span class="avatar-spinner"></span><span>Loading…</span></div>`
-          }
-          ${
-            qrStatus === "scanned"
-              ? `<div class="xiaodou-qr-mask"><span>✓ Scanned</span><span>Confirm on your phone</span></div>`
-              : qrFailed
-                ? `<div class="xiaodou-qr-mask"><span>${qrStatus === "expired" ? "QR code expired" : qrStatus === "refused" ? "Sign-in canceled" : "Failed to load"}</span></div>`
-                : ""
-          }
-        </div>
-        <div class="xiaodou-qr-status ${qrFailed ? "err" : ""}">${escapeHtml(qrStatusLabel)}</div>
-      </div>
-      <div class="cue-stage-actions">
-        <button id="xiaodou-qr-refresh-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>Refresh QR code</button>
-      </div>
-    `;
-    const cookieTabHtml = `
-      <div class="cue-token-box">
-        <div class="cue-token-head">
-          <span>Import cookie (Netscape / JSON / Cookie header supported)</span>
-        </div>
-        <textarea id="xiaodou-cookie-input" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="Paste a cookie containing sessionid / sid_tt…" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(xiaodouCookieDraft)}</textarea>
-        <div class="cue-stage-actions">
-          <button id="xiaodou-import-cookie-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? "Verifying…" : "Verify and sign in"}</button>
-        </div>
-      </div>
-    `;
-    const tabBodyHtml =
-      xiaodouLoginTab === "qr"
-        ? qrTabHtml
-        : xiaodouLoginTab === "cookie"
-          ? cookieTabHtml
-          : smsTabHtml;
-    return `
-      <div class="${isModal ? "modal-card cue-stage-modal" : "stage-card cue-stage-card"}" data-xiaodou-uuid="${escapeHtml(acc.uuid)}">
-        ${isModal ? `<div class="cue-modal-top"><span class="cue-modal-title">Xiaodou protocol account</span><button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="Close">✕</button></div>` : ""}
-        ${avatarHtml}
-        <div class="cue-stage-heading">
-          <div class="placeholder-title">${escapeHtml(acc.alias)}</div>
-          ${authBadge}
-        </div>
-        <div class="placeholder-desc">
-          Xiaodou uses a native protocol (the Doubao website is not required). Sign in with a phone verification code, scan a QR code, or import a cookie.
-        </div>
-        <div class="xiaodou-login-tabs" role="tablist" aria-label="Xiaodou sign-in method">
-          <button class="xiaodou-login-tab ${xiaodouLoginTab === "sms" ? "active" : ""}" data-xiaodou-tab="sms" type="button" ${cueStageBusy ? "disabled" : ""}>Phone verification</button>
-          <button class="xiaodou-login-tab ${xiaodouLoginTab === "qr" ? "active" : ""}" data-xiaodou-tab="qr" type="button" ${cueStageBusy ? "disabled" : ""}>QR sign-in</button>
-          <button class="xiaodou-login-tab ${xiaodouLoginTab === "cookie" ? "active" : ""}" data-xiaodou-tab="cookie" type="button" ${cueStageBusy ? "disabled" : ""}>Import cookie</button>
-        </div>
-        ${tabBodyHtml}
-        <div class="cue-meta-rows">
-          ${effectiveProxy ? `<div class="modal-hint">Protocol proxy: <code>${escapeHtml(effectiveProxy)}</code></div>` : ""}
-        </div>
-        ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(cueStageError)}</div>` : ""}
-      </div>
-    `;
   }
 
   const primaryActions = supportsNativeSheet
@@ -5901,22 +5649,6 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
     }
   }
 
-  if (provider.id === "xiaodou" && state.activeAccount?.providerId === "xiaodou") {
-    const activeXd = state.accounts.find(
-      (a) => a.providerId === "xiaodou" && a.uuid === state.activeAccount?.uuid
-    );
-    if (activeXd) {
-      if (activeXd.authState === "authenticated") {
-        return renderNativeDirectStageCard(state, provider, activeXd, false);
-      }
-      return `
-        <main class="right-placeholder">
-          ${renderNativeDirectStageCard(state, provider, activeXd, false)}
-        </main>
-      `;
-    }
-  }
-
   if (
     provider.id === "muse" &&
     state.activeAccount?.providerId === provider.id
@@ -6019,7 +5751,6 @@ const ALL_MENTION_KEYWORDS = ["All members", "Everyone", "Everyone", "all"];
 function memberProviderTag(providerId: string): string {
   if (providerId === "muse") return "Muse";
   if (providerId === "cue") return "Cue";
-  if (providerId === "xiaodou") return "Xiaodou";
   if (providerId === "api") return "API";
   if (providerId === "cli") return "CLI";
   return providerId;
@@ -6823,6 +6554,11 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             ${isMobilePlatform(state.platform) ? `<button id="mobile-group-back-btn" class="ghost-icon-btn mobile-group-back-btn" type="button" title="Back to group chats">←</button>` : ""}
             <h2 class="group-chat-title">${escapeHtml(activeGroup.name)}</h2>
             <span class="count-badge">${activeGroup.members.length} members</span>
+            ${isMobilePlatform(state.platform) ? `
+              <button id="group-toolbar-collapse-btn" class="ghost-icon-btn group-toolbar-collapse-btn" type="button" aria-controls="group-header-actions" aria-expanded="${mobileGroupToolbarCollapsed ? "false" : "true"}" aria-label="${mobileGroupToolbarCollapsed ? "Show group chat controls" : "Hide group chat controls"}" title="${mobileGroupToolbarCollapsed ? "Show group chat controls" : "Hide group chat controls"}">
+                <span class="group-toolbar-collapse-icon ${mobileGroupToolbarCollapsed ? "" : "is-up"}" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
+              </button>
+            ` : ""}
           </div>
           <div class="group-member-bar">
             ${groupByMemberCategory(state, memberEntries)
@@ -6860,7 +6596,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
               .join("")}
           </div>
         </div>
-        <div class="group-header-actions">
+        <div id="group-header-actions" class="group-header-actions ${isMobilePlatform(state.platform) && mobileGroupToolbarCollapsed ? "is-collapsed" : ""}">
           ${newTopicConfirmGroupId === activeGroup.id
             ? `
               <div class="new-topic-confirm">
@@ -7032,8 +6768,6 @@ function render(): void {
   const isGroupsView = viewMode === "groups";
   const anyGroupNeedsAuth = snapshot.groupChats.some(groupHasNeedsAuth);
   const hasAppUpdate = Boolean(updateState.result?.hasUpdate);
-  const activeDirectTarget = !isGroupsView && snapshot.activeAccount ? { providerId: snapshot.activeAccount.providerId, uuid: snapshot.activeAccount.uuid, account: findAccountRecord(snapshot, snapshot.activeAccount) } : null;
-  ensureXiaodouQrLifecycle(activeDirectTarget);
   const showMobileGroupStage =
     isMobile &&
     isGroupsView &&
@@ -7843,6 +7577,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#group-search-clear-btn")?.addEventListener("click", () => {
     groupSearchOpen = false;
     groupSearchQuery = "";
+    rerenderPreservingScroll();
+  });
+
+  document.querySelector<HTMLButtonElement>("#group-toolbar-collapse-btn")?.addEventListener("click", () => {
+    mobileGroupToolbarCollapsed = !mobileGroupToolbarCollapsed;
     rerenderPreservingScroll();
   });
 
@@ -9283,7 +9022,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         a.uuid === state.activeAccount?.uuid
     );
     if (!candidate) return null;
-    if (candidate.providerId === "cue" || candidate.providerId === "xiaodou" || usesNativeDirectStage(candidate)) {
+    if (candidate.providerId === "cue" || usesNativeDirectStage(candidate)) {
       return {
         providerId: candidate.providerId,
         uuid: candidate.uuid,
@@ -9626,75 +9365,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         snapshot = await invoke<ManagerSnapshot>("logout_cue_account", {
           uuid: activeCueUuid,
         });
-      });
-    });
-
-    document.querySelector("#xiaodou-logout-btn")?.addEventListener("click", () => {
-      void runCueStageAction(async () => {
-        clearXiaodouAuthDrafts();
-        snapshot = await invoke<ManagerSnapshot>("logout_xiaodou_account", {
-          uuid: activeCueUuid,
-        });
-      });
-    });
-
-    document.querySelectorAll<HTMLButtonElement>("[data-xiaodou-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const tab = btn.dataset.xiaodouTab as "sms" | "qr" | "cookie" | undefined;
-        if (!tab || xiaodouLoginTab === tab) return;
-        xiaodouLoginTab = tab;
-        cueStageError = "";
-        rerenderPreservingScroll();
-      });
-    });
-
-    document.querySelector("#xiaodou-sso-login-btn")?.addEventListener("click", () => {
-      void runCueStageAction(async () => {
-        snapshot = await invoke<ManagerSnapshot>("open_xiaodou_sso_login", {
-          uuid: activeCueUuid,
-        });
-        xiaodouSmsHint = "Xiaodou’s official sign-in window is open. Your account will sync automatically after you sign in with your phone number and verification code.";
-      });
-    });
-
-    document.querySelector("#xiaodou-check-login-btn")?.addEventListener("click", () => {
-      void runCueStageAction(async () => {
-        snapshot = await invoke<ManagerSnapshot>("check_xiaodou_login_status", {
-          uuid: activeCueUuid,
-        });
-        const synced = snapshot.accounts.find(
-          (a) => a.providerId === "xiaodou" && a.uuid === activeCueUuid
-        );
-        if (synced?.authState === "authenticated") {
-          clearXiaodouAuthDrafts();
-        }
-      });
-    });
-
-    document.querySelector("#xiaodou-qr-refresh-btn")?.addEventListener("click", () => {
-      void loadXiaodouQrCode(activeCueUuid);
-    });
-
-    const xdCookieInput = document.querySelector<HTMLTextAreaElement>("#xiaodou-cookie-input");
-    xdCookieInput?.addEventListener("input", () => {
-      xiaodouCookieDraft = xdCookieInput.value;
-      cueStageError = "";
-    });
-
-    document.querySelector("#xiaodou-import-cookie-btn")?.addEventListener("click", () => {
-      const raw = xiaodouCookieDraft.trim();
-      if (!raw) {
-        cueStageError = "Paste a cookie containing sessionid / sid_tt first";
-        rerenderPreservingScroll();
-        return;
-      }
-      void runCueStageAction(async () => {
-        snapshot = await invoke<ManagerSnapshot>("import_account_cookies", {
-          providerId: "xiaodou",
-          uuid: activeCueUuid,
-          rawCookies: raw,
-        });
-        clearXiaodouAuthDrafts();
       });
     });
 

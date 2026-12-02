@@ -3,7 +3,6 @@ mod platform;
 mod protocol_client;
 mod protocol_cue;
 mod protocol_muse;
-mod protocol_xiaodou;
 mod providers;
 mod proxy_bridge;
 mod session_manager;
@@ -168,99 +167,6 @@ async fn logout_cue_account(
   uuid: String,
 ) -> Result<ManagerSnapshot, String> {
   mgr.logout_cue_account(&app, &uuid).await
-}
-
-#[tauri::command]
-async fn start_xiaodou_qr_login(
-  mgr: State<'_, Arc<SessionManager>>,
-  webview: tauri::Webview,
-  uuid: String,
-) -> Result<session_manager::XiaodouQrStartResult, String> {
-  if webview.label() != "manager" {
-    return Err("Only the account manager can start Xiaodou QR login".to_string());
-  }
-  mgr.start_xiaodou_qr_login(&uuid).await
-}
-
-#[tauri::command]
-async fn poll_xiaodou_qr_login(
-  app: AppHandle,
-  mgr: State<'_, Arc<SessionManager>>,
-  webview: tauri::Webview,
-  uuid: String,
-  token: String,
-) -> Result<session_manager::XiaodouQrPollResult, String> {
-  if webview.label() != "manager" {
-    return Err("Only the account manager can check Xiaodou QR login status".to_string());
-  }
-  mgr.poll_xiaodou_qr_login(&app, &uuid, &token).await
-}
-
-#[tauri::command]
-async fn logout_xiaodou_account(
-  app: AppHandle,
-  mgr: State<'_, Arc<SessionManager>>,
-  webview: tauri::Webview,
-  uuid: String,
-) -> Result<ManagerSnapshot, String> {
-  if webview.label() != "manager" {
-    return Err("Only the account manager can log out of the Xiaodou account".to_string());
-  }
-  mgr.logout_xiaodou_account(&app, &uuid).await
-}
-
-#[tauri::command]
-async fn send_xiaodou_sms_code(
-  mgr: State<'_, Arc<SessionManager>>,
-  webview: tauri::Webview,
-  uuid: String,
-  mobile: String,
-) -> Result<session_manager::XiaodouSmsSendResponse, String> {
-  if webview.label() != "manager" {
-    return Err("Only the account manager can send Xiaodou SMS verification codes".to_string());
-  }
-  mgr.send_xiaodou_sms_code(&uuid, &mobile).await
-}
-
-#[tauri::command]
-async fn login_xiaodou_sms_code(
-  app: AppHandle,
-  mgr: State<'_, Arc<SessionManager>>,
-  webview: tauri::Webview,
-  uuid: String,
-  mobile: String,
-  code: String,
-) -> Result<ManagerSnapshot, String> {
-  if webview.label() != "manager" {
-    return Err("Only the account manager can log in to the Xiaodou account".to_string());
-  }
-  mgr.login_xiaodou_sms_code(&app, &uuid, &mobile, &code).await
-}
-
-#[tauri::command]
-async fn open_xiaodou_sso_login(
-  app: AppHandle,
-  mgr: State<'_, Arc<SessionManager>>,
-  webview: tauri::Webview,
-  uuid: String,
-) -> Result<ManagerSnapshot, String> {
-  if webview.label() != "manager" {
-    return Err("Only the account manager can open the Xiaodou authentication window".to_string());
-  }
-  mgr.open_xiaodou_sso_login(&app, &uuid).await
-}
-
-#[tauri::command]
-async fn check_xiaodou_login_status(
-  app: AppHandle,
-  mgr: State<'_, Arc<SessionManager>>,
-  webview: tauri::Webview,
-  uuid: String,
-) -> Result<ManagerSnapshot, String> {
-  if webview.label() != "manager" {
-    return Err("Only the account manager can refresh Xiaodou login status".to_string());
-  }
-  mgr.check_xiaodou_login_status(&app, &uuid).await
 }
 
 #[tauri::command]
@@ -1437,13 +1343,6 @@ pub fn run() {
       import_cue_token_or_cookies,
       refresh_cue_account_status,
       logout_cue_account,
-      start_xiaodou_qr_login,
-      poll_xiaodou_qr_login,
-      logout_xiaodou_account,
-      send_xiaodou_sms_code,
-      login_xiaodou_sms_code,
-      open_xiaodou_sso_login,
-      check_xiaodou_login_status,
       cancel_cue_browser_waiting,
       send_cue_direct_message,
       clear_cue_direct_chat,
