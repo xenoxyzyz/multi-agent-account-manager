@@ -432,6 +432,8 @@ let mobileGroupListOpen = false;
 let mobileGroupToolbarCollapsed = false;
 type MobileTab = "messages" | "contacts" | "me";
 let mobileTab: MobileTab = "messages";
+type MobileTabTransition = { fromLeft: number; fromWidth: number; direction: 1 | -1 };
+let mobileTabTransition: MobileTabTransition | null = null;
 let mobileQuickMenuOpen = false;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
@@ -4761,7 +4763,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
     <div class="mobile-im-scroll">
       <div class="me-scroll-content">
         <div class="me-profile-card">
-          <img src="/logos/app-logo.svg" alt="Account Manager" class="me-profile-logo" draggable="false" />
+          <img src="/logos/quick-switch.svg" alt="Account Manager" class="me-profile-logo" draggable="false" />
           <div class="me-profile-meta">
             <div class="me-profile-name">Account Manager</div>
             <div class="me-profile-sub">${state.accounts.length} accounts · ${state.groupChats.length} group chats · ${extCount} API/CLI</div>
@@ -6717,6 +6719,23 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   `;
 }
 
+function transitionMobileTabTo(next: MobileTab): void {
+  if (mobileTab === next) return;
+  const nav = document.querySelector<HTMLElement>(".mobile-bottom-nav");
+  const indicator = nav?.querySelector<HTMLElement>(".mobile-nav-indicator");
+  const currentRect =
+    indicator?.getBoundingClientRect() ??
+    nav?.querySelector<HTMLElement>(".mobile-nav-item.active")?.getBoundingClientRect();
+  const navRect = nav?.getBoundingClientRect();
+  const tabOrder: MobileTab[] = ["messages", "contacts", "me"];
+  mobileTabTransition = {
+    fromLeft: currentRect && navRect ? currentRect.left - navRect.left : 0,
+    fromWidth: currentRect?.width ?? 0,
+    direction: tabOrder.indexOf(next) > tabOrder.indexOf(mobileTab) ? 1 : -1,
+  };
+  mobileTab = next;
+}
+
 function render(): void {
   void renderMiddleContent;
   void renderGroupMiddleContent;
@@ -6774,6 +6793,7 @@ function render(): void {
     !mobileGroupListOpen &&
     Boolean(snapshot.activeGroupId && snapshot.groupChats.some((g) => g.id === snapshot!.activeGroupId));
 
+  let tabTransition: MobileTabTransition | null = null;
   if (isMobile) {
     syncDesktopNoticeAutoDismiss(snapshot);
     if (showMobileGroupStage) {
@@ -6792,19 +6812,22 @@ function render(): void {
           : mobileTab === "me"
             ? renderMobileMeTab(snapshot)
             : renderMobileContactsTab(snapshot);
+      tabTransition = mobileTabTransition;
+      mobileTabTransition = null;
       root.innerHTML = `
         <div class="mobile-shell mobile-im-shell wx-mobile">
-          <div class="mobile-im-body">${mobileBodyHtml}</div>
+          <div class="mobile-im-body${tabTransition ? ` mobile-tab-page-enter mobile-tab-page-enter-${tabTransition.direction > 0 ? "forward" : "backward"}` : ""}">${mobileBodyHtml}</div>
           <nav class="mobile-bottom-nav" aria-label="Main navigation">
-            <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
+            <span class="mobile-nav-indicator${tabTransition ? " is-moving" : ""}" aria-hidden="true"${tabTransition ? ` style="width:${tabTransition.fromWidth.toFixed(2)}px;transform:translate3d(${tabTransition.fromLeft.toFixed(2)}px,0,0)"` : ""}></span>
+            <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""} ${tabTransition && mobileTab === "messages" ? "tab-selected" : ""}" data-mobile-tab="messages" type="button">
               <span class="mobile-nav-icon">${ICON_GROUP}${anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
               <span class="mobile-nav-label">Messages</span>
             </button>
-            <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
+            <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""} ${tabTransition && mobileTab === "contacts" ? "tab-selected" : ""}" data-mobile-tab="contacts" type="button">
               <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
               <span class="mobile-nav-label">Contacts</span>
             </button>
-            <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
+            <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""} ${tabTransition && mobileTab === "me" ? "tab-selected" : ""}" data-mobile-tab="me" type="button">
               <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
               <span class="mobile-nav-label">Me</span>
             </button>
@@ -6828,6 +6851,29 @@ function render(): void {
       </div>
     `;
     applyDesktopSidebarDom(false);
+  }
+
+  if (isMobile && !showMobileGroupStage) {
+    const nav = root.querySelector<HTMLElement>(".mobile-bottom-nav");
+    const indicator = nav?.querySelector<HTMLElement>(".mobile-nav-indicator");
+    const activeButton = nav?.querySelector<HTMLElement>(".mobile-nav-item.active");
+    if (nav && indicator && activeButton) {
+      const navRect = nav.getBoundingClientRect();
+      const activeRect = activeButton.getBoundingClientRect();
+      const targetLeft = activeRect.left - navRect.left;
+      const targetWidth = activeRect.width;
+      if (tabTransition) {
+        void indicator.offsetWidth;
+        requestAnimationFrame(() => {
+          if (!indicator.isConnected) return;
+          indicator.style.width = `${targetWidth}px`;
+          indicator.style.transform = `translate3d(${targetLeft}px, 0, 0)`;
+        });
+      } else {
+        indicator.style.width = `${targetWidth}px`;
+        indicator.style.transform = `translate3d(${targetLeft}px, 0, 0)`;
+      }
+    }
   }
 
   bindEvents(snapshot, provider);
@@ -6943,7 +6989,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     btn.addEventListener("click", () => {
       const next = btn.dataset.mobileTab as MobileTab | undefined;
       if (!next || mobileTab === next) return;
-      mobileTab = next;
+      transitionMobileTabTo(next);
       mobileQuickMenuOpen = false;
       mobileGroupToolsOpen = false;
       mobileGroupListOpen = true;
@@ -7024,7 +7070,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelector("#mobile-goto-contacts-btn")?.addEventListener("click", () => {
-    mobileTab = "contacts";
+    transitionMobileTabTo("contacts");
     render();
   });
 
@@ -9339,7 +9385,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         await setModal({ kind: "none" });
       }
       if (isMobilePlatform(state.platform)) {
-        mobileTab = "messages";
+        transitionMobileTabTo("messages");
         mobileGroupListOpen = true;
       }
       viewMode = "groups";

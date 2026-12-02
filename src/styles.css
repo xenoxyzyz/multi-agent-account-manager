@@ -8300,20 +8300,124 @@ body,
 }
 
 /* 微信底部导航栏 */
-.wx-mobile .mobile-bottom-nav {
-  background: var(--wx-mob-composer-bg);
-  border-top: 1px solid var(--wx-mob-divider);
-  padding: 5px 8px calc(env(safe-area-inset-bottom, 0px) + 5px);
+@keyframes mobile-tab-page-enter-forward {
+  from {
+    opacity: 0.78;
+    transform: translate3d(12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
-
+@keyframes mobile-tab-page-enter-backward {
+  from {
+    opacity: 0.78;
+    transform: translate3d(-12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+@keyframes mobile-tab-icon-pop {
+  0% {
+    transform: scale(0.94);
+  }
+  55% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.mobile-im-body.mobile-tab-page-enter {
+  animation-duration: 220ms;
+  animation-fill-mode: both;
+  animation-timing-function: cubic-bezier(0.22, 0.72, 0.18, 1);
+  will-change: opacity, transform;
+}
+.mobile-im-body.mobile-tab-page-enter-forward {
+  animation-name: mobile-tab-page-enter-forward;
+}
+.mobile-im-body.mobile-tab-page-enter-backward {
+  animation-name: mobile-tab-page-enter-backward;
+}
+.wx-mobile .mobile-bottom-nav {
+  position: relative;
+  isolation: isolate;
+  align-items: stretch;
+  gap: 6px;
+  margin: 8px 28px calc(env(safe-area-inset-bottom, 0px) + 8px);
+  padding: 6px;
+  border: 0;
+  background: transparent;
+}
+.wx-mobile .mobile-bottom-nav::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  border: 1px solid var(--wx-mob-divider);
+  border-radius: 999px;
+  background: var(--wx-mob-composer-bg);
+  pointer-events: none;
+}
+.wx-mobile .mobile-nav-indicator {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  bottom: 6px;
+  left: 0;
+  border: 1px solid var(--wx-mob-divider);
+  border-radius: 999px;
+  background: var(--wx-mob-active);
+  pointer-events: none;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+}
+.wx-mobile .mobile-nav-indicator.is-moving {
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
 .wx-mobile .mobile-nav-item {
+  position: relative;
+  z-index: 2;
   color: var(--wx-mob-sub);
   font-size: 10.5px;
+  min-width: 0;
+  min-height: 60px;
+  padding: 7px 4px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.18s ease, color 0.18s ease, transform 0.12s ease;
 }
-
+.wx-mobile .mobile-nav-item:active {
+  transform: scale(0.97);
+}
 .wx-mobile .mobile-nav-item.active {
+  background: transparent;
   color: var(--wx-mob-accent);
+  border-color: transparent;
+  box-shadow: none;
   font-weight: 600;
+}
+.wx-mobile .mobile-nav-item.tab-selected .mobile-nav-icon {
+  animation: mobile-tab-icon-pop 220ms cubic-bezier(0.22, 0.72, 0.18, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mobile-im-body.mobile-tab-page-enter {
+    animation: none;
+    will-change: auto;
+  }
+  .wx-mobile .mobile-nav-indicator.is-moving {
+    transition: none;
+  }
+  .wx-mobile .mobile-nav-item.tab-selected .mobile-nav-icon {
+    animation: none;
+  }
 }
 
 /* 微信联系人页 & 我的页分组块 */
