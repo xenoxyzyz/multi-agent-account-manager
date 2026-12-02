@@ -360,7 +360,17 @@ const syncingMsgIds = new Set<string>();
 
 const THEME_STORAGE_KEY = "maam_theme_mode";
 const systemDarkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+const AMOLED_BLACK_STORAGE_KEY = "maam_amoled_black";
+function loadSavedAmoledBlack(): boolean {
+  try {
+    return localStorage.getItem(AMOLED_BLACK_STORAGE_KEY) === "true";
+  } catch {
+    // ignore storage errors
+  }
+  return false;
+}
 let themeMode: ThemeMode = loadSavedThemeMode();
+let amoledBlack = loadSavedAmoledBlack();
 
 function loadSavedThemeMode(): ThemeMode {
   try {
@@ -384,6 +394,7 @@ function effectiveTheme(): "light" | "dark" {
 function applyTheme(): void {
   const effective = effectiveTheme();
   document.documentElement.dataset.theme = effective;
+  document.documentElement.dataset.black = String(amoledBlack);
   void invoke("set_app_theme", {
     mode: themeMode,
     effectiveDark: effective === "dark",
@@ -393,7 +404,7 @@ function applyTheme(): void {
 function themeLabel(mode: ThemeMode): string {
   if (mode === "dark") return "Dark";
   if (mode === "light") return "Light";
-  return "System";
+  return "Follow system";
 }
 
 function themeIcon(mode: ThemeMode): string {
@@ -413,6 +424,26 @@ function cycleThemeMode(): void {
   rerenderPreservingScroll();
 }
 
+function saveAmoledBlack(enabled: boolean): void {
+  amoledBlack = enabled;
+  try {
+    localStorage.setItem(AMOLED_BLACK_STORAGE_KEY, String(enabled));
+  } catch {
+    // ignore storage errors
+  }
+  applyTheme();
+}
+
+function setThemeMode(mode: ThemeMode): void {
+  themeMode = mode;
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, mode);
+  } catch {
+    // ignore storage errors
+  }
+  applyTheme();
+}
+
 applyTheme();
 systemDarkQuery.addEventListener("change", () => {
   if (themeMode === "system") {
@@ -424,6 +455,8 @@ systemDarkQuery.addEventListener("change", () => {
 });
 
 let snapshot: ManagerSnapshot | null = null;
+let initialSnapshotReady = false;
+let earlyStartupSnapshot: ManagerSnapshot | null = null;
 let modal: ModalMode = { kind: "none" };
 let optimisticSwitching: AccountKey | null = null;
 let busy = false;
@@ -432,8 +465,19 @@ let mobileGroupListOpen = false;
 let mobileGroupToolbarCollapsed = false;
 type MobileTab = "messages" | "contacts" | "me";
 let mobileTab: MobileTab = "messages";
+type MobileNavigationRoute =
+  | { kind: "root"; tab: MobileTab }
+  | { kind: "appearance"; tab: MobileTab }
+  | { kind: "group"; tab: MobileTab; groupId: string };
+const MOBILE_NAVIGATION_STATE_KEY = "__maamMobileNavigation";
+let mobileNavigationRoute: MobileNavigationRoute = { kind: "root", tab: "messages" };
+let mobileAppearanceOpen = false;
+let appearanceReturnTab: MobileTab = "me";
+let appearanceThemeMenuOpen = false;
 type MobileTabTransition = { fromLeft: number; fromWidth: number; direction: 1 | -1 };
 let mobileTabTransition: MobileTabTransition | null = null;
+let mobileGroupStageEnterPending = false;
+let mobileGroupListEnterPending = false;
 let mobileQuickMenuOpen = false;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
@@ -4639,7 +4683,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
       const countText =
         allProviderAccs.length > 0 ? `${authedCount}/${allProviderAccs.length}` : "0";
       return `
-        <div class="qq-section">
+        <div class="qq-section" data-provider-section="${escapeHtml(p.id)}">
           <div class="qq-section-head" data-toggle-qq-group="${escapeHtml(groupKey)}">
             <span class="qq-chevron ${collapsed ? "collapsed" : ""}">▾</span>
             <span class="qq-section-logo">${renderProviderLogo(p, "qq-logo-img")}</span>
@@ -4846,6 +4890,57 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
         </div>
         </div>
       </div>
+    </div>
+  `;
+}
+
+function renderMobileAppearancePage(): string {
+  const themeOptions = appearanceThemeMenuOpen
+    ? `
+      <div class="appearance-theme-menu" role="group" aria-label="Theme mode">
+        ${(["system", "light", "dark"] as ThemeMode[]).map((mode) => `
+          <button class="appearance-theme-option ${themeMode === mode ? "selected" : ""}" data-theme-mode="${mode}" type="button" aria-pressed="${themeMode === mode}">
+            <span>${themeLabel(mode)}</span>
+            ${themeMode === mode ? `<span class="appearance-option-check" aria-hidden="true">✓</span>` : ""}
+          </button>
+        `).join("")}
+      </div>
+    `
+    : "";
+  return `
+    <div class="appearance-page">
+      <header class="mobile-im-header wx-mob-header appearance-header">
+        <button id="appearance-back-btn" class="appearance-back-btn" type="button" aria-label="Back">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
+        </button>
+        <div class="appearance-header-title">Appearance</div>
+      </header>
+      <main class="mobile-im-scroll appearance-scroll">
+        <div class="appearance-content">
+          <div class="appearance-eyebrow">Theme</div>
+          <div class="appearance-settings">
+            <button id="appearance-theme-select" class="appearance-setting-row" type="button" aria-expanded="${appearanceThemeMenuOpen}">
+              <span class="appearance-setting-icon">${ICON_THEME_SYSTEM}</span>
+              <span class="appearance-setting-copy">
+                <span class="appearance-setting-title">Theme</span>
+                <span class="appearance-setting-description">${themeLabel(themeMode)}</span>
+              </span>
+              <span class="appearance-setting-chevron" aria-hidden="true">›</span>
+            </button>
+            ${themeOptions}
+            <div class="appearance-setting-row appearance-black-row">
+              <span class="appearance-setting-icon">${ICON_THEME_DARK}</span>
+              <span class="appearance-setting-copy">
+                <span class="appearance-setting-title">Black</span>
+                <span class="appearance-setting-description">Uses less power on AMOLED screens</span>
+              </span>
+              <button id="appearance-black-toggle" class="appearance-switch ${amoledBlack ? "is-on" : ""}" type="button" role="switch" aria-label="Black AMOLED theme" aria-checked="${amoledBlack}">
+                <span class="appearance-switch-thumb"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
     </div>
   `;
 }
@@ -6738,6 +6833,112 @@ function transitionMobileTabTo(next: MobileTab): void {
     direction: tabOrder.indexOf(next) > tabOrder.indexOf(mobileTab) ? 1 : -1,
   };
   mobileTab = next;
+  writeMobileNavigationRoute({ kind: "root", tab: next }, true);
+}
+
+function readMobileNavigationRoute(state: unknown): MobileNavigationRoute | null {
+  if (!state || typeof state !== "object") return null;
+  const raw = (state as Record<string, unknown>)[MOBILE_NAVIGATION_STATE_KEY];
+  if (!raw || typeof raw !== "object") return null;
+  const route = raw as Record<string, unknown>;
+  const tab = route.tab;
+  if (tab !== "messages" && tab !== "contacts" && tab !== "me") return null;
+  if (route.kind === "root") return { kind: "root", tab };
+  if (route.kind === "appearance") return { kind: "appearance", tab };
+  if (route.kind === "group" && typeof route.groupId === "string") {
+    return { kind: "group", tab, groupId: route.groupId };
+  }
+  return null;
+}
+
+function writeMobileNavigationRoute(route: MobileNavigationRoute, replace: boolean): void {
+  mobileNavigationRoute = route;
+  if (!snapshot || !isMobilePlatform(snapshot.platform)) return;
+  const currentState = window.history.state;
+  const baseState =
+    currentState && typeof currentState === "object"
+      ? (currentState as Record<string, unknown>)
+      : {};
+  const nextState = { ...baseState, [MOBILE_NAVIGATION_STATE_KEY]: route };
+  if (replace) {
+    window.history.replaceState(nextState, "");
+  } else {
+    window.history.pushState(nextState, "");
+  }
+}
+
+function restoreMobileNavigationRoute(
+  route: MobileNavigationRoute,
+  previous: MobileNavigationRoute
+): void {
+  mobileNavigationRoute = route;
+  mobileTab = route.tab;
+  mobileQuickMenuOpen = false;
+  mobileGroupToolsOpen = false;
+  appearanceThemeMenuOpen = false;
+  mobileAppearanceOpen = route.kind === "appearance";
+
+  if (route.kind === "root") {
+    mobileGroupListOpen = true;
+    mobileGroupStageEnterPending = false;
+    mobileGroupListEnterPending = previous.kind === "group";
+    render();
+    return;
+  }
+
+  if (route.kind === "appearance") {
+    appearanceReturnTab = route.tab;
+    mobileGroupListOpen = true;
+    mobileGroupStageEnterPending = false;
+    mobileGroupListEnterPending = false;
+    render();
+    return;
+  }
+
+  mobileAppearanceOpen = false;
+  mobileGroupListOpen = false;
+  mobileGroupStageEnterPending = previous.kind !== "group";
+  mobileGroupListEnterPending = false;
+  viewMode = "groups";
+  if (!snapshot) return;
+  if (snapshot.activeGroupId !== route.groupId) {
+    const groupId = route.groupId;
+    void callCommand("select_group_chat", { groupId }).then((selected) => {
+      if (
+        !selected &&
+        mobileNavigationRoute.kind === "group" &&
+        mobileNavigationRoute.groupId === groupId
+      ) {
+        window.history.back();
+      }
+    });
+  } else {
+    render();
+  }
+}
+
+function backMobileNavigation(fallback: MobileNavigationRoute): void {
+  const currentRoute = readMobileNavigationRoute(window.history.state);
+  if (currentRoute && currentRoute.kind !== "root") {
+    window.history.back();
+    return;
+  }
+  const previous = mobileNavigationRoute;
+  writeMobileNavigationRoute(fallback, true);
+  restoreMobileNavigationRoute(fallback, previous);
+}
+
+function initializeMobileNavigationHistory(): void {
+  const initialRoute: MobileNavigationRoute = { kind: "root", tab: mobileTab };
+  writeMobileNavigationRoute(initialRoute, true);
+  window.addEventListener("popstate", (event) => {
+    if (!snapshot || !isMobilePlatform(snapshot.platform)) return;
+    const previous = mobileNavigationRoute;
+    const savedRoute = readMobileNavigationRoute(event.state);
+    const next = savedRoute ?? { kind: "root" as const, tab: mobileTab };
+    if (!savedRoute) writeMobileNavigationRoute(next, true);
+    restoreMobileNavigationRoute(next, previous);
+  });
 }
 
 function render(): void {
@@ -6745,6 +6946,7 @@ function render(): void {
   void renderGroupMiddleContent;
   const root = document.querySelector<HTMLElement>("#app");
   if (!root || !snapshot) return;
+  const isInitialRender = root.dataset.initialized !== "true";
   saveChatMessageScrollPositions();
 
   const focusedInput = document.activeElement;
@@ -6793,6 +6995,7 @@ function render(): void {
   const hasAppUpdate = Boolean(updateState.result?.hasUpdate);
   const showMobileGroupStage =
     isMobile &&
+    !mobileAppearanceOpen &&
     isGroupsView &&
     !mobileGroupListOpen &&
     Boolean(snapshot.activeGroupId && snapshot.groupChats.some((g) => g.id === snapshot!.activeGroupId));
@@ -6802,7 +7005,7 @@ function render(): void {
     syncDesktopNoticeAutoDismiss(snapshot);
     if (showMobileGroupStage) {
       root.innerHTML = `
-        <div class="mobile-shell wx-mobile">
+        <div class="mobile-shell wx-mobile${mobileGroupStageEnterPending ? " mobile-group-stage-enter" : isInitialRender ? " mobile-startup-enter" : ""}">
           ${renderGroupRightStage(snapshot)}
           ${renderDesktopNoticeToast(snapshot)}
           ${renderDownloadToast()}
@@ -6810,17 +7013,19 @@ function render(): void {
         </div>
       `;
     } else {
-      const mobileBodyHtml =
-        mobileTab === "messages"
+      const mobileBodyHtml = mobileAppearanceOpen
+        ? renderMobileAppearancePage()
+        : mobileTab === "messages"
           ? renderMobileMessagesTab(snapshot)
           : mobileTab === "me"
             ? renderMobileMeTab(snapshot)
             : renderMobileContactsTab(snapshot);
-      tabTransition = mobileTabTransition;
+      tabTransition = mobileAppearanceOpen ? null : mobileTabTransition;
       mobileTabTransition = null;
       root.innerHTML = `
-        <div class="mobile-shell mobile-im-shell wx-mobile">
-          <div class="mobile-im-body${tabTransition ? ` mobile-tab-page-enter mobile-tab-page-enter-${tabTransition.direction > 0 ? "forward" : "backward"}` : ""}">${mobileBodyHtml}</div>
+        <div class="mobile-shell mobile-im-shell wx-mobile${isInitialRender ? " mobile-startup-enter" : ""}">
+          <div class="mobile-im-body${tabTransition ? ` mobile-tab-page-enter mobile-tab-page-enter-${tabTransition.direction > 0 ? "forward" : "backward"}` : ""}${mobileGroupListEnterPending ? " mobile-group-list-enter" : ""}">${mobileBodyHtml}</div>
+          ${mobileAppearanceOpen ? "" : `
           <nav class="mobile-bottom-nav" aria-label="Main navigation">
             <span class="mobile-nav-indicator${tabTransition ? " is-moving" : ""}" aria-hidden="true"${tabTransition ? ` style="width:${tabTransition.fromWidth.toFixed(2)}px;transform:translate3d(${tabTransition.fromLeft.toFixed(2)}px,0,0)"` : ""}></span>
             <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""} ${tabTransition && mobileTab === "messages" ? "tab-selected" : ""}" data-mobile-tab="messages" type="button">
@@ -6836,6 +7041,7 @@ function render(): void {
               <span class="mobile-nav-label">Me</span>
             </button>
           </nav>
+          `}
           ${renderDesktopNoticeToast(snapshot)}
           ${renderDownloadToast()}
           ${renderModal(snapshot, provider)}
@@ -6856,6 +7062,10 @@ function render(): void {
     `;
     applyDesktopSidebarDom(false);
   }
+
+  root.dataset.initialized = "true";
+  mobileGroupStageEnterPending = false;
+  mobileGroupListEnterPending = false;
 
   if (isMobile && !showMobileGroupStage) {
     const nav = root.querySelector<HTMLElement>(".mobile-bottom-nav");
@@ -7429,8 +7639,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#group-chat-rail-btn")?.addEventListener("click", async () => {
     if (viewMode === "groups") {
       if (isMobilePlatform(state.platform) && !mobileGroupListOpen) {
-        mobileGroupListOpen = true;
-        render();
+        backMobileNavigation({ kind: "root", tab: mobileTab });
       }
       return;
     }
@@ -7440,13 +7649,18 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     viewMode = "groups";
     mobileGroupListOpen = isMobilePlatform(state.platform) && !state.activeGroupId;
     const targetId = state.activeGroupId ?? state.groupChats[0]?.id ?? null;
-    await callCommand("select_group_chat", { groupId: targetId });
+    mobileGroupStageEnterPending = isMobilePlatform(state.platform) && Boolean(targetId);
+    if (isMobilePlatform(state.platform) && targetId && !mobileGroupListOpen) {
+      writeMobileNavigationRoute({ kind: "group", tab: mobileTab, groupId: targetId }, false);
+    }
+    const selected = await callCommand("select_group_chat", { groupId: targetId });
+    if (!selected && isMobilePlatform(state.platform)) {
+      backMobileNavigation({ kind: "root", tab: mobileTab });
+    }
   });
 
   document.querySelector("#mobile-group-back-btn")?.addEventListener("click", () => {
-    mobileGroupToolsOpen = false;
-    mobileGroupListOpen = true;
-    render();
+    backMobileNavigation({ kind: "root", tab: mobileTab });
   });
 
   document.querySelector("#mobile-group-tools-toggle-btn")?.addEventListener("click", () => {
@@ -7525,6 +7739,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (isMobilePlatform(state.platform)) {
         viewMode = "groups";
         mobileQuickMenuOpen = false;
+        mobileGroupStageEnterPending = true;
+        mobileGroupListEnterPending = false;
+        writeMobileNavigationRoute({ kind: "group", tab: mobileTab, groupId: gid }, false);
       }
       mobileGroupListOpen = false;
       if (gid === state.activeGroupId) {
@@ -7532,7 +7749,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         return;
       }
       forceChatScrollBottomKeys.add(`group:${gid}`);
-      await callCommand("select_group_chat", { groupId: gid });
+      const selected = await callCommand("select_group_chat", { groupId: gid });
+      if (!selected && isMobilePlatform(state.platform)) {
+        backMobileNavigation({ kind: "root", tab: mobileTab });
+      }
     });
   });
 
@@ -8210,7 +8430,40 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelector("#theme-toggle-btn")?.addEventListener("click", () => {
+    if (isMobilePlatform(state.platform)) {
+      appearanceReturnTab = mobileTab;
+      writeMobileNavigationRoute({ kind: "appearance", tab: mobileTab }, false);
+      mobileAppearanceOpen = true;
+      appearanceThemeMenuOpen = false;
+      mobileTabTransition = null;
+      render();
+      return;
+    }
     cycleThemeMode();
+  });
+
+  document.querySelector("#appearance-back-btn")?.addEventListener("click", () => {
+    backMobileNavigation({ kind: "root", tab: appearanceReturnTab });
+  });
+
+  document.querySelector("#appearance-theme-select")?.addEventListener("click", () => {
+    appearanceThemeMenuOpen = !appearanceThemeMenuOpen;
+    render();
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-theme-mode]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const mode = button.dataset.themeMode;
+      if (mode !== "system" && mode !== "light" && mode !== "dark") return;
+      setThemeMode(mode);
+      appearanceThemeMenuOpen = false;
+      render();
+    });
+  });
+
+  document.querySelector("#appearance-black-toggle")?.addEventListener("click", () => {
+    saveAmoledBlack(!amoledBlack);
+    render();
   });
 
   document.querySelector("#settings-btn")?.addEventListener("click", async () => {
@@ -11008,6 +11261,12 @@ async function bootstrap(): Promise<void> {
   await listen<ManagerSnapshot>("manager-state-changed", (event) => {
     const prevSnapshot = snapshot;
     const nextSnapshot = event.payload;
+    if (!initialSnapshotReady) {
+      earlyStartupSnapshot = nextSnapshot;
+      snapshot = nextSnapshot;
+      syncViewModeFromSnapshot(snapshot);
+      return;
+    }
     if (
       modal.kind === "group" &&
       !modal.saving &&
@@ -11167,9 +11426,16 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  snapshot = await invoke<ManagerSnapshot>("get_manager_state");
+  const loadedSnapshot = await invoke<ManagerSnapshot>("get_manager_state");
+  snapshot = earlyStartupSnapshot ?? loadedSnapshot;
+  initialSnapshotReady = true;
   applyTheme();
   syncViewModeFromSnapshot(snapshot);
+  if (isMobilePlatform(snapshot.platform)) {
+    mobileTab = "messages";
+    mobileGroupListOpen = true;
+    initializeMobileNavigationHistory();
+  }
   render();
   syncDesktopLeftPaneWidthToBackend(true);
   let lastDesktopDrawerEligible = canShowDesktopDrawer();

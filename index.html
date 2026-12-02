@@ -4,10 +4,34 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <link rel="icon" type="image/svg+xml" href="/logos/app-logo.svg" />
+    <link rel="stylesheet" href="/src/startup.css" />
     <title>Multi-Agent Account Manager</title>
+    <script src="/startup.js"></script>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <div class="launch-shell" aria-label="Opening Messages" aria-busy="true">
+        <header class="launch-header">
+          <span>Messages</span>
+          <span class="launch-add" aria-hidden="true">+</span>
+        </header>
+        <div class="launch-search" aria-hidden="true">
+          <span class="launch-search-icon"></span>
+          <span class="launch-search-placeholder"></span>
+        </div>
+        <main class="launch-list" aria-hidden="true">
+          <div class="launch-row"><span class="launch-avatar"></span><span class="launch-copy"><i></i><b></b></span></div>
+          <div class="launch-row"><span class="launch-avatar"></span><span class="launch-copy"><i></i><b></b></span></div>
+          <div class="launch-row"><span class="launch-avatar"></span><span class="launch-copy"><i></i><b></b></span></div>
+          <div class="launch-row"><span class="launch-avatar"></span><span class="launch-copy"><i></i><b></b></span></div>
+        </main>
+        <nav class="launch-nav" aria-hidden="true">
+          <span class="launch-nav-item is-active"><i></i><b>Messages</b></span>
+          <span class="launch-nav-item"><i></i><b>Contacts</b></span>
+          <span class="launch-nav-item"><i></i><b>Me</b></span>
+        </nav>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

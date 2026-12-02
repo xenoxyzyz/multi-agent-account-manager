@@ -1,0 +1,262 @@
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #ededed;
+}
+
+.launch-shell {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  padding-top: max(env(safe-area-inset-top, 0px), 32px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  overflow: hidden;
+  background: #ededed;
+  color: #111111;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.launch-header {
+  display: flex;
+  height: 46px;
+  min-height: 46px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  background: #ededed;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.launch-add {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(127, 127, 127, 0.12);
+  font-size: 23px;
+  font-weight: 400;
+}
+
+.launch-search {
+  display: flex;
+  height: 34px;
+  min-height: 34px;
+  align-items: center;
+  gap: 9px;
+  margin: 5px 12px 8px;
+  padding: 0 11px;
+  border-radius: 7px;
+  background: #ffffff;
+}
+
+.launch-search-icon {
+  width: 13px;
+  height: 13px;
+  border: 1.7px solid #a0a0a0;
+  border-radius: 50%;
+}
+
+.launch-search-placeholder,
+.launch-copy i,
+.launch-copy b {
+  display: block;
+  border-radius: 999px;
+  background: #d9d9d9;
+}
+
+.launch-search-placeholder {
+  width: 39%;
+  height: 8px;
+  background: #e7e7e7;
+}
+
+.launch-list {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0 12px;
+}
+
+.launch-row {
+  display: flex;
+  height: 64px;
+  min-height: 64px;
+  align-items: center;
+  gap: 11px;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.12);
+}
+
+.launch-avatar {
+  display: block;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border-radius: 14px;
+  background: #dedede;
+}
+
+.launch-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.launch-copy i {
+  width: 42%;
+  height: 9px;
+  background: #d9d9d9;
+}
+
+.launch-copy b {
+  width: 74%;
+  height: 7px;
+  background: #e2e2e2;
+}
+
+.launch-nav {
+  display: flex;
+  height: 60px;
+  min-height: 60px;
+  align-items: center;
+  justify-content: space-around;
+  background: #ededed;
+}
+
+.launch-nav-item {
+  display: flex;
+  min-width: 72px;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  color: #777777;
+  font-size: 10px;
+}
+
+.launch-nav-item i {
+  display: block;
+  width: 19px;
+  height: 19px;
+  border: 1.5px solid currentColor;
+  border-radius: 7px;
+}
+
+.launch-nav-item.is-active {
+  color: #07c160;
+}
+
+:root[data-theme="dark"] .launch-shell {
+  background: #111111;
+  color: #e6e6e6;
+}
+
+:root[data-theme="dark"] .launch-header,
+:root[data-theme="dark"] .launch-nav {
+  background: #111111;
+}
+
+:root[data-theme="dark"] .launch-add {
+  background: #242424;
+}
+
+:root[data-theme="dark"] .launch-search {
+  background: #1f1f1f;
+}
+
+:root[data-theme="dark"] .launch-search-placeholder {
+  background: #343434;
+}
+
+:root[data-theme="dark"] .launch-avatar {
+  background: #292929;
+}
+
+:root[data-theme="dark"] .launch-copy i {
+  background: #303030;
+}
+
+:root[data-theme="dark"] .launch-copy b {
+  background: #282828;
+}
+
+:root[data-theme="dark"] .launch-row {
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme="dark"][data-black="true"] .launch-shell,
+:root[data-theme="dark"][data-black="true"] .launch-header,
+:root[data-theme="dark"][data-black="true"] .launch-nav {
+  background: #000000;
+}
+
+:root[data-theme="dark"][data-black="true"] .launch-search {
+  background: #080808;
+}
+
+:root[data-theme="dark"][data-black="true"] .launch-avatar {
+  background: #151515;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .launch-shell {
+    background: #111111;
+    color: #e6e6e6;
+  }
+  :root:not([data-theme]) .launch-header,
+  :root:not([data-theme]) .launch-nav {
+    background: #111111;
+  }
+  :root:not([data-theme]) .launch-search {
+    background: #1f1f1f;
+  }
+}
+
+@keyframes mobile-startup-enter {
+  from { opacity: 0.98; transform: translate3d(0, 2px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes mobile-group-stage-enter {
+  from { opacity: 0.97; transform: translate3d(12px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes mobile-group-list-enter {
+  from { opacity: 0.98; transform: translate3d(-10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.mobile-shell.mobile-startup-enter {
+  animation: mobile-startup-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: opacity, transform;
+}
+
+.mobile-shell.mobile-group-stage-enter {
+  animation: mobile-group-stage-enter 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: opacity, transform;
+}
+
+.mobile-im-body.mobile-group-list-enter {
+  animation: mobile-group-list-enter 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: opacity, transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-shell.mobile-startup-enter,
+  .mobile-shell.mobile-group-stage-enter,
+  .mobile-im-body.mobile-group-list-enter {
+    animation: none;
+    will-change: auto;
+  }
+}

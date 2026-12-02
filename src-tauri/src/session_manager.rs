@@ -4684,6 +4684,9 @@ impl SessionManager {
       });
     }
 
+    // On mobile, leave the app on its Messages screen instead of reopening the
+    // last account WebView. Keep the saved account and last-committed metadata intact.
+    #[cfg(desktop)]
     let candidate = {
       let mut locked = self.inner.lock().await;
       if !locked.conflicts.is_empty() || locked.notice.is_some() {
@@ -4712,6 +4715,8 @@ impl SessionManager {
         None
       }
     };
+    #[cfg(mobile)]
+    let candidate = None;
 
     let had_startup_candidate = candidate.is_some();
     if let Some(key) = candidate {
