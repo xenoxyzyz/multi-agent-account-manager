@@ -473,7 +473,9 @@ type MobileNavigationRoute =
   | { kind: "group"; tab: MobileTab; groupId: string };
 const MOBILE_NAVIGATION_STATE_KEY = "__maamMobileNavigation";
 let mobileNavigationRoute: MobileNavigationRoute = { kind: "root", tab: "messages" };
-let mobileModalHistoryEntry = false;
+let mobileModalHistoryDepth = 0;
+let mobileModalHistoryPopPending = 0;
+let mobileModalReturnStack: ModalMode[] = [];
 let mobileAppearanceOpen = false;
 let appearanceReturnTab: MobileTab = "me";
 let appearanceThemeMenuOpen = false;
@@ -3182,20 +3184,38 @@ async function runDownloadAndInstall(): Promise<void> {
   }
 }
 
-async function setModal(next: ModalMode): Promise<void> {
+async function setModal(
+  next: ModalMode,
+  fromMobileHistory = false
+): Promise<void> {
   if (modal.kind === "sync" && next.kind !== "sync" && modal.lanShareInfo) {
     void invoke("stop_lan_sync_share").catch(() => {});
+  }
+  const restoredMobileModalParent =
+    next.kind === "none" &&
+    modal.kind === "external-agents" &&
+    mobileModalReturnStack.length > 0;
+  if (restoredMobileModalParent) {
+    next = mobileModalReturnStack.pop()!;
   }
   const prevKind = modal.kind;
   const wasActive = prevKind !== "none";
   const isActive = next.kind !== "none";
+  const isMobile = Boolean(snapshot && isMobilePlatform(snapshot.platform));
   const shouldPushMobileModalHistory =
-    !wasActive &&
-    isActive &&
-    (mobileTab === "me" ||
-      (mobileTab === "contacts" && (next.kind === "add" || next.kind === "external-agents"))) &&
-    Boolean(snapshot && isMobilePlatform(snapshot.platform));
-  const shouldPopMobileModalHistory = wasActive && !isActive && mobileModalHistoryEntry;
+    !fromMobileHistory &&
+    isMobile &&
+    ((!wasActive &&
+      isActive &&
+      (mobileTab === "me" ||
+        (mobileTab === "contacts" &&
+          (next.kind === "add" || next.kind === "external-agents")) ||
+        next.kind === "group")) ||
+      (prevKind === "group" && next.kind === "external-agents"));
+  const shouldPopMobileModalHistory =
+    !fromMobileHistory &&
+    mobileModalHistoryDepth > 0 &&
+    ((wasActive && !isActive) || restoredMobileModalParent);
   if (shouldPushMobileModalHistory) {
     const currentState = window.history.state;
     const baseState =
@@ -3203,10 +3223,14 @@ async function setModal(next: ModalMode): Promise<void> {
         ? (currentState as Record<string, unknown>)
         : {};
     window.history.pushState(baseState, "");
-    mobileModalHistoryEntry = true;
+    if (modal.kind === "group" && next.kind === "external-agents") {
+      mobileModalReturnStack.push(modal);
+    }
+    mobileModalHistoryDepth += 1;
   }
   if (shouldPopMobileModalHistory) {
-    mobileModalHistoryEntry = false;
+    mobileModalHistoryDepth -= 1;
+    mobileModalHistoryPopPending += 1;
   }
   if (next.kind !== prevKind) {
     shouldAnimateModal = isActive;
@@ -7275,9 +7299,11 @@ function initializeMobileNavigationHistory(): void {
   writeMobileNavigationRoute(initialRoute, true);
   window.addEventListener("popstate", (event) => {
     if (!snapshot || !isMobilePlatform(snapshot.platform)) return;
-    if (modal.kind !== "none" && mobileModalHistoryEntry) {
-      mobileModalHistoryEntry = false;
-      void setModal({ kind: "none" });
+    if (mobileModalHistoryPopPending > 0) {
+      mobileModalHistoryPopPending -= 1;
+    } else if (modal.kind !== "none" && mobileModalHistoryDepth > 0) {
+      mobileModalHistoryDepth -= 1;
+      void setModal({ kind: "none" }, true);
     }
     const previous = mobileNavigationRoute;
     const savedRoute = readMobileNavigationRoute(event.state);
