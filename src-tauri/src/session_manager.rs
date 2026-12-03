@@ -5941,11 +5941,11 @@ impl SessionManager {
     #[cfg(windows)]
     {
       let urls = Self::collect_provider_cookie_urls(&spec);
-      let specs_res = self
-        .read_windows_cookie_specs_for_hosts(app, &locked, &key, spec.allowed_hosts.clone(), urls)
-        .await;
-      let summary_res = self.read_windows_cookies_for_url(app, &locked, &key, url).await;
       drop(locked);
+      let specs_res = self
+        .read_windows_cookie_specs_for_hosts(app, &key, spec.allowed_hosts.clone(), urls)
+        .await;
+      let summary_res = self.read_windows_cookies_for_url(app, &key, url).await;
       let specs = specs_res?;
       if specs.is_empty() {
         return Err("No Cookie is available to copy for this account. Sign in first.".to_string());
@@ -6035,50 +6035,90 @@ impl SessionManager {
   }
 
   #[cfg(windows)]
+  async fn resolve_or_create_windows_cookie_webview(
+    &self,
+    app: &AppHandle,
+    key: &AccountKey,
+    label_prefix: &str,
+  ) -> Result<Option<(PathBuf, Uuid, tauri::Webview, bool)>, String> {
+    let uuid = Uuid::parse_str(&key.uuid).map_err(|_| "Invalid account profile identifier".to_string())?;
+    let (profile_dir, existing, proxy) = {
+      let locked = self.inner.lock().await;
+      let profile_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
+      let existing = locked
+        .warm_pool
+        .get(key)
+        .and_then(|entry| app.get_webview(&entry.webview_label));
+      let proxy = if existing.is_some() {
+        None
+      } else {
+        let account = locked
+          .store
+          .accounts
+          .iter()
+          .find(|account| account.provider_id == key.provider_id && account.uuid == key.uuid)
+          .ok_or_else(|| "No available account was found".to_string())?;
+        Self::resolve_account_effective_proxy(&locked.store, account)?
+      };
+      (profile_dir, existing, proxy)
+    };
+    if let Some(webview) = existing {
+      return Ok(Some((profile_dir, uuid, webview, false)));
+    }
+    if !profile_dir.is_dir() {
+      return Ok(None);
+    }
+    let retry_until = tokio::time::Instant::now() + std::time::Duration::from_secs(4);
+    let webview = loop {
+      let window = app
+        .get_window("main")
+        .ok_or_else(|| "The main window does not exist".to_string())?;
+      let instance_id = self.view_counter.fetch_add(1, Ordering::SeqCst);
+      let builder = tauri::webview::WebviewBuilder::new(
+        format!("{label_prefix}-{instance_id}"),
+        tauri::WebviewUrl::External("about:blank".parse().expect("valid blank url")),
+      )
+      .data_directory(profile_dir.clone())
+      .on_navigation(|url| url.as_str() == "about:blank")
+      .focused(false);
+      let builder =
+        platform::with_windows_account_proxy(builder, proxy.as_ref(), &app.config().identifier)?;
+      let (position, size) = Self::initial_hidden_child_rect(&window);
+      match window.add_child(builder, position, size) {
+        Ok(webview) => {
+          let _ = webview.hide();
+          break webview;
+        }
+        Err(err) if platform::windows_webview_options_in_use(&err) => {
+          if tokio::time::Instant::now() >= retry_until {
+            return Err("This account's session profile is busy. Please retry.".to_string());
+          }
+          tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+        Err(_) => return Err("Could not open this account's session profile. Try again.".to_string()),
+      }
+    };
+    Ok(Some((profile_dir, uuid, webview, true)))
+  }
+
+  #[cfg(windows)]
   async fn read_windows_cookies_for_url(
     &self,
     app: &AppHandle,
-    locked: &InnerState,
     key: &AccountKey,
     url: Url,
   ) -> Result<(String, platform::CookieExpirySummary), String> {
-    let profile_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
-    let uuid = Uuid::parse_str(&key.uuid).map_err(|_| "Invalid account profile identifier".to_string())?;
-    let existing = locked.warm_pool.get(key).and_then(|entry| app.get_webview(&entry.webview_label));
-    let temporary = existing.is_none();
-    let webview = match existing {
-      Some(webview) => webview,
-      None => {
-        if !profile_dir.is_dir() {
-          return Err("This account has no cookies to copy yet. Please sign in first".to_string());
-        }
-        let account = locked.store.accounts.iter().find(|account| {
-          account.provider_id == key.provider_id && account.uuid == key.uuid
-        }).ok_or_else(|| "No available account was found".to_string())?;
-        let proxy = Self::resolve_account_effective_proxy(&locked.store, account)?;
-        let window = app.get_window("main").ok_or_else(|| "The main window does not exist".to_string())?;
-        let instance_id = self.view_counter.fetch_add(1, Ordering::SeqCst);
-        let builder = tauri::webview::WebviewBuilder::new(
-          format!("cookie-{instance_id}"),
-          tauri::WebviewUrl::External("about:blank".parse().expect("valid blank url")),
-        )
-        .data_directory(profile_dir.clone())
-        .on_navigation(|url| url.as_str() == "about:blank")
-        .focused(false);
-        let builder =
-          platform::with_windows_account_proxy(builder, proxy.as_ref(), &app.config().identifier)?;
-        let (position, size) = Self::initial_hidden_child_rect(&window);
-        let webview = window.add_child(builder, position, size)
-          .map_err(|_| "Could not open this account’s session profile. Try again.".to_string())?;
-        let _ = webview.hide();
-        webview
-      }
+    let Some((profile_dir, uuid, webview, temporary)) = self
+      .resolve_or_create_windows_cookie_webview(app, key, "cookie")
+      .await?
+    else {
+      return Err("This account has no cookies to copy yet. Please sign in first".to_string());
     };
-
     let result = async {
       platform::verify_desktop_profile_binding(&webview, uuid, &profile_dir).await?;
       Self::read_windows_webview_cookies(webview.clone(), url).await
-    }.await;
+    }
+    .await;
     if temporary {
       let _ = webview.close();
     }
@@ -6089,51 +6129,15 @@ impl SessionManager {
   async fn read_windows_cookie_specs_for_hosts(
     &self,
     app: &AppHandle,
-    locked: &InnerState,
     key: &AccountKey,
     allowed_hosts: Vec<String>,
     urls: Vec<Url>,
   ) -> Result<Vec<platform::ImportedCookieSpec>, String> {
-    let profile_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
-    let uuid = Uuid::parse_str(&key.uuid).map_err(|_| "Invalid account profile identifier".to_string())?;
-    let existing = locked
-      .warm_pool
-      .get(key)
-      .and_then(|entry| app.get_webview(&entry.webview_label));
-    let temporary = existing.is_none();
-    let webview = match existing {
-      Some(webview) => webview,
-      None => {
-        if !profile_dir.is_dir() {
-          return Ok(Vec::new());
-        }
-        let account = locked
-          .store
-          .accounts
-          .iter()
-          .find(|account| account.provider_id == key.provider_id && account.uuid == key.uuid)
-          .ok_or_else(|| "No available account was found".to_string())?;
-        let proxy = Self::resolve_account_effective_proxy(&locked.store, account)?;
-        let window = app
-          .get_window("main")
-          .ok_or_else(|| "The main window does not exist".to_string())?;
-        let instance_id = self.view_counter.fetch_add(1, Ordering::SeqCst);
-        let builder = tauri::webview::WebviewBuilder::new(
-          format!("sync-cookie-{instance_id}"),
-          tauri::WebviewUrl::External("about:blank".parse().expect("valid blank url")),
-        )
-        .data_directory(profile_dir.clone())
-        .on_navigation(|url| url.as_str() == "about:blank")
-        .focused(false);
-        let builder =
-          platform::with_windows_account_proxy(builder, proxy.as_ref(), &app.config().identifier)?;
-        let (position, size) = Self::initial_hidden_child_rect(&window);
-        let webview = window
-          .add_child(builder, position, size)
-          .map_err(|_| "Could not open this account’s session profile".to_string())?;
-        let _ = webview.hide();
-        webview
-      }
+    let Some((profile_dir, uuid, webview, temporary)) = self
+      .resolve_or_create_windows_cookie_webview(app, key, "sync-cookie")
+      .await?
+    else {
+      return Ok(Vec::new());
     };
 
     let result = async {
@@ -6691,9 +6695,8 @@ impl SessionManager {
     {
       let spec = resolve_provider(&key.provider_id).ok_or_else(|| "Cue configuration not found".to_string())?;
       let urls = Self::collect_provider_cookie_urls(&spec);
-      let locked = self.inner.lock().await;
       let specs = self
-        .read_windows_cookie_specs_for_hosts(app, &locked, key, spec.allowed_hosts.clone(), urls)
+        .read_windows_cookie_specs_for_hosts(app, key, spec.allowed_hosts.clone(), urls)
         .await?;
       return Ok(
         specs
@@ -7319,9 +7322,8 @@ impl SessionManager {
     {
       let spec = resolve_provider(&key.provider_id).ok_or_else(|| "Service configuration not found".to_string())?;
       let urls = Self::collect_provider_cookie_urls(&spec);
-      let locked = self.inner.lock().await;
       let specs = self
-        .read_windows_cookie_specs_for_hosts(app, &locked, key, hosts, urls)
+        .read_windows_cookie_specs_for_hosts(app, key, hosts, urls)
         .await?;
       return Ok(
         specs
@@ -7389,9 +7391,8 @@ impl SessionManager {
     #[cfg(windows)]
     {
       let url = Url::parse(&spec.info.entry_url).map_err(|_| "Service entry URL is invalid".to_string())?;
-      let locked = self.inner.lock().await;
       let (header, _) = self
-        .read_windows_cookies_for_url(app, &locked, key, url)
+        .read_windows_cookies_for_url(app, key, url)
         .await?;
       return Ok(header);
     }
@@ -9571,11 +9572,9 @@ impl SessionManager {
           uuid: acc.uuid.clone(),
         };
         let urls = Self::collect_provider_cookie_urls(&spec);
-        let locked = self.inner.lock().await;
         if let Ok(list) = self
           .read_windows_cookie_specs_for_hosts(
             app,
-            &locked,
             &key,
             spec.allowed_hosts.clone(),
             urls,
@@ -11296,6 +11295,9 @@ impl SessionManager {
         || ql.contains("content-disposition=")
         || ql.contains("download=")
         || ql.contains("filename=")
+        || ql.contains("attachment")
+        || ql.contains("dl=1")
+        || ql.contains("x-amz-signature=")
       {
         return true;
       }
@@ -11303,11 +11305,33 @@ impl SessionManager {
     let path_low = url.path().to_ascii_lowercase();
     [
       ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".mp4", ".webm", ".mov", ".mp3", ".wav",
-      ".pdf", ".zip", ".tar", ".gz", ".7z", ".rar", ".csv", ".json", ".md", ".txt", ".docx",
-      ".xlsx", ".pptx",
+      ".pdf", ".zip", ".tar", ".gz", ".7z", ".rar", ".csv", ".tsv", ".json", ".md", ".txt",
+      ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".py", ".js", ".ts", ".html", ".xml",
+      ".yaml", ".yml", ".apk", ".dmg", ".exe", ".msi", ".deb", ".epub",
     ]
     .iter()
     .any(|ext| path_low.ends_with(ext))
+  }
+
+  #[cfg(desktop)]
+  fn unwrap_link_shim_url(url: &Url) -> Option<Url> {
+    let host = url.host_str()?.to_ascii_lowercase();
+    if !matches!(
+      host.as_str(),
+      "l.meta.ai" | "l.facebook.com" | "lm.facebook.com" | "l.instagram.com"
+    ) {
+      return None;
+    }
+    for (key, value) in url.query_pairs() {
+      if key == "u" {
+        if let Ok(parsed) = Url::parse(value.as_ref()) {
+          if matches!(parsed.scheme(), "https" | "http") {
+            return Some(parsed);
+          }
+        }
+      }
+    }
+    None
   }
 
   #[cfg(desktop)]
@@ -11515,6 +11539,16 @@ impl SessionManager {
         });
         return tauri::webview::NewWindowResponse::Deny;
       }
+      if let Some(unwrapped) = Self::unwrap_link_shim_url(&url) {
+        if matches!(
+          classify_top_level_url(&spec_for_popup, &unwrapped, false),
+          NavigationDecision::Deny
+        ) && !Self::is_probable_download_url(&unwrapped)
+        {
+          let _ = open::that_detached(unwrapped.as_str());
+          return tauri::webview::NewWindowResponse::Deny;
+        }
+      }
       let decision = classify_top_level_url(&spec_for_popup, &url, true);
       match decision {
         NavigationDecision::ExternalGoogleOAuth => {
@@ -11530,8 +11564,9 @@ impl SessionManager {
           return tauri::webview::NewWindowResponse::Deny;
         }
         NavigationDecision::Deny => {
-          if Self::is_probable_download_url(&url) {
-            let _ = open::that_detached(url.as_str());
+          let target = Self::unwrap_link_shim_url(&url).unwrap_or_else(|| url.clone());
+          if matches!(target.scheme(), "https" | "http") {
+            let _ = open::that_detached(target.as_str());
           }
           return tauri::webview::NewWindowResponse::Deny;
         }
@@ -11542,6 +11577,9 @@ impl SessionManager {
       let popup_label = format!("auth-popup-{view_instance_id}-{popup_idx}");
       let popup_label_for_close = popup_label.clone();
       let popup_label_for_slot = popup_label.clone();
+      let popup_label_for_dl = popup_label.clone();
+      let popup_downloaded = Arc::new(AtomicBool::new(false));
+      let popup_downloaded_dl = Arc::clone(&popup_downloaded);
 
       let alive_popup_nav = Arc::clone(&alive_popup);
       let active_vid_popup_nav = Arc::clone(&active_vid_popup);
@@ -11576,7 +11614,20 @@ impl SessionManager {
       let popup_builder = popup_builder
       .title(&popup_title)
       .on_download(move |_wv, event| {
-        popup_mgr_dl.handle_desktop_download_event(&popup_app_dl, &popup_pending_dl, event)
+        let is_requested = matches!(event, tauri::webview::DownloadEvent::Requested { .. });
+        let is_finished = matches!(event, tauri::webview::DownloadEvent::Finished { .. });
+        let ok = popup_mgr_dl.handle_desktop_download_event(&popup_app_dl, &popup_pending_dl, event);
+        if is_requested {
+          popup_downloaded_dl.store(true, Ordering::SeqCst);
+          if let Some(pw) = popup_app_dl.get_webview_window(&popup_label_for_dl) {
+            let _ = pw.hide();
+          }
+        } else if is_finished && popup_downloaded_dl.load(Ordering::SeqCst) {
+          if let Some(pw) = popup_app_dl.get_webview_window(&popup_label_for_dl) {
+            let _ = pw.close();
+          }
+        }
+        ok
       })
       .on_navigation(move |nav_url| {
         if !alive_popup_nav.load(Ordering::SeqCst)
@@ -11624,7 +11675,19 @@ impl SessionManager {
             });
             false
           }
-          NavigationDecision::Deny => false,
+          NavigationDecision::Deny => {
+            let target = Self::unwrap_link_shim_url(nav_url).unwrap_or_else(|| nav_url.clone());
+            if Self::is_probable_download_url(&target) {
+              return true;
+            }
+            if matches!(target.scheme(), "https" | "http") {
+              let _ = open::that_detached(target.as_str());
+              if let Some(pw) = app_popup_nav.get_webview_window(&popup_label_for_close) {
+                let _ = pw.close();
+              }
+            }
+            false
+          }
         }
       });
 
@@ -13043,7 +13106,7 @@ impl SessionManager {
       return;
     };
 
-    let (proxy_raw, profile_dir, has_win_cookies) = {
+    let (proxy_raw, profile_dir) = {
       let locked = self.inner.lock().await;
       if !Self::is_view_instance_valid(&locked, &key, view_instance_id) {
         return;
@@ -13058,15 +13121,15 @@ impl SessionManager {
       };
       let proxy_str = acc.proxy_url.clone().unwrap_or_default();
       let p_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
-      #[cfg(windows)]
-      let win_ok = self
-        .read_windows_cookies_for_url(&app, &locked, &key, meta_url.clone())
-        .await
-        .is_ok_and(|(hdr, _)| !hdr.trim().is_empty());
-      #[cfg(not(windows))]
-      let win_ok = true;
-      (proxy_str, p_dir, win_ok)
+      (proxy_str, p_dir)
     };
+    #[cfg(windows)]
+    let has_win_cookies = self
+      .read_windows_cookies_for_url(&app, &key, meta_url.clone())
+      .await
+      .is_ok_and(|(hdr, _)| !hdr.trim().is_empty());
+    #[cfg(not(windows))]
+    let has_win_cookies = true;
 
     #[cfg(target_os = "macos")]
     {
@@ -16738,17 +16801,14 @@ impl SessionManager {
             return None;
           };
           let urls = Self::collect_provider_cookie_urls(&spec);
-          let locked = self.inner.lock().await;
           let res = self
             .read_windows_cookie_specs_for_hosts(
               app,
-              &locked,
               member_key,
               spec.allowed_hosts.clone(),
               urls,
             )
             .await;
-          drop(locked);
           match res {
             Ok(specs) => specs
               .into_iter()
@@ -16759,9 +16819,7 @@ impl SessionManager {
             Err(_) => return None,
           }
         } else {
-          let locked = self.inner.lock().await;
-          let res = self.read_windows_cookies_for_url(app, &locked, member_key, url).await;
-          drop(locked);
+          let res = self.read_windows_cookies_for_url(app, member_key, url).await;
           match res {
             Ok((h, _)) => h,
             Err(_) => return None,
@@ -18433,6 +18491,31 @@ mod tests {
       classify_top_level_url(&muse, &space_worker, false),
       NavigationDecision::AllowHttps
     );
+  }
+
+  #[cfg(desktop)]
+  #[test]
+  fn popup_download_url_helpers_handle_link_shims_and_signatures() {
+    let shim = Url::parse(
+      "https://l.meta.ai/?u=https%3A%2F%2Fexample.com%2Freport.zip&e=abc",
+    )
+    .unwrap();
+    let unwrapped = SessionManager::unwrap_link_shim_url(&shim).unwrap();
+    assert_eq!(unwrapped.as_str(), "https://example.com/report.zip");
+    assert!(SessionManager::unwrap_link_shim_url(
+      &Url::parse("https://example.com/report.zip").unwrap()
+    )
+    .is_none());
+    assert!(SessionManager::is_probable_download_url(&unwrapped));
+    assert!(SessionManager::is_probable_download_url(
+      &Url::parse("https://bucket.example.com/object?response-content-disposition=attachment").unwrap()
+    ));
+    assert!(SessionManager::is_probable_download_url(
+      &Url::parse("https://s3.example.com/object?X-Amz-Signature=deadbeef").unwrap()
+    ));
+    assert!(!SessionManager::is_probable_download_url(
+      &Url::parse("https://example.com/docs/overview").unwrap()
+    ));
   }
 
   #[test]
