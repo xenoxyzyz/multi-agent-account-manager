@@ -18,6 +18,8 @@
 | --- | --- | --- |
 | **Muse · Meta** | 已启用 | 独立会话隔离、原生 Noise/Protobuf 协议通道（含富媒体回传）、邮箱识别、额度明细与额外额度同步、Space 预览 |
 | **Cue（`cue.im`）** | 已启用 | 原生 RPC + Socket.IO 流式协议单聊与群聊、系统浏览器 Google OAuth 免粘贴登录、每日/额外积分额度同步 |
+| **X / Twitter** | 已启用 | 联系人中的独立官方网页会话；不接入原生私信或群聊 |
+| **Telegram** | 已启用 | 联系人中的独立 Telegram Web 会话；不接入原生消息线程或群聊 |
 | **外部 API / CLI Agent** | 单聊/群聊可用 | OpenAI 兼容 API 全端支持单聊与群聊；本地 CLI 工具支持桌面端单聊与混合群聊 |
 
 - **原生级多账号隔离**：macOS 与 iOS（iOS 17+）使用独立 UUID `WKWebsiteDataStore`，Windows 使用独立 WebView2 `UserDataFolder`，Android 使用独立 WebView `MULTI_PROFILE`。
@@ -25,6 +27,7 @@
   - **Muse**：基于 GraphQL 网关与 `Noise_XX_25519_AESGCM_SHA256` 加密 WebSocket + Protobuf 协议直连对话与多媒体回传，受限或异常时自动回退 WebView。
   - **Cue（`cue.im`）**：基于 `UserService` / `SessionService` RPC 与 Socket.IO 流式通道实现原生单聊、群聊、积分额度同步，并支持系统默认浏览器 / `ASWebAuthenticationSession` Google OAuth 与 Token / Cookie 快速接入。
 - **移动端微信 / QQ 风格布局（iOS / Android）**：
+- **移动端联系人与消息排序**：联系人服务分组支持平滑展开/收起与长按排序，分组内账号可长按排序；消息页账号卡片可长按排序。
 - **多账号群聊协作（全端）**：
   - 桌面端支持混编网页与协议成员，移动端（iOS / Android）通过原生协议直连与 OpenAI API 参与群聊；支持 `@成员(渠道)` 消除跨渠道同名账号歧义，并支持协议渠道多媒体附件直接展示与下载。
   - 支持 **并行讨论**、**评审流**、**A2A 接力** 三种协作模式，支持 `@成员`、`@渠道` 与 `@全体` 点名路由；按渠道自动选号时基于剩余额度智能选择并支持失败自动冷却切换。

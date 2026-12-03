@@ -249,6 +249,8 @@ type ProviderLogoSpec = { src: string; fullBleed: boolean; monoDark?: boolean };
 const PROVIDER_LOGOS: Record<string, ProviderLogoSpec> = {
   muse: { src: "/logos/muse.png", fullBleed: true },
   cue: { src: "/logos/cue.png", fullBleed: true },
+  x: { src: "/logos/x.png", fullBleed: true },
+  telegram: { src: "/logos/telegram.svg", fullBleed: true },
 };
 
 const GROUP_SKILL_PRESETS: Array<Omit<GroupSharedSkill, "id" | "enabled">> = [
@@ -471,6 +473,7 @@ type MobileNavigationRoute =
   | { kind: "group"; tab: MobileTab; groupId: string };
 const MOBILE_NAVIGATION_STATE_KEY = "__maamMobileNavigation";
 let mobileNavigationRoute: MobileNavigationRoute = { kind: "root", tab: "messages" };
+let mobileModalHistoryEntry = false;
 let mobileAppearanceOpen = false;
 let appearanceReturnTab: MobileTab = "me";
 let appearanceThemeMenuOpen = false;
@@ -483,6 +486,8 @@ let mobileContactQuery = "";
 let mobileMessagesQuery = "";
 let mobileGroupToolsOpen = false;
 const MOBILE_COLLAPSED_GROUPS_KEY = "maam.mobile.collapsedGroups";
+const MOBILE_CONTACT_SECTION_ORDER_KEY = "maam.mobile.contactSectionOrder";
+const MOBILE_MESSAGES_ACCOUNT_ORDER_KEY = "maam.mobile.messagesAccountOrder";
 const DESKTOP_COLLAPSED_GROUPS_KEY = "maam.desktop.collapsedGroups";
 const DESKTOP_PINNED_IDS_KEY = "maam.desktop.pinnedIds";
 const DESKTOP_SIDEBAR_LAYOUT_KEY = "maam_desktop_sidebar_layout_v1";
@@ -655,7 +660,17 @@ function saveStringSetStorage(key: string, values: Set<string>): void {
   }
 }
 
+function saveStringArrayStorage(key: string, values: string[]): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(values));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 const mobileCollapsedGroups = new Set<string>(loadStringSetStorage(MOBILE_COLLAPSED_GROUPS_KEY));
+let mobileContactSectionOrder = loadStringSetStorage(MOBILE_CONTACT_SECTION_ORDER_KEY);
+let mobileMessagesAccountOrder = loadStringSetStorage(MOBILE_MESSAGES_ACCOUNT_ORDER_KEY);
 type DesktopTab = "chats" | "contacts" | "pools";
 let desktopTab: DesktopTab = "chats";
 let desktopSearchQuery = "";
@@ -719,6 +734,8 @@ let draggingAccountUuid: string | null = null;
 type MobileAccountDragState = {
   row: HTMLElement;
   list: HTMLElement;
+  scrollContainer: HTMLElement;
+  providerId: ProviderId;
   uuid: string;
   touchId: number;
   startX: number;
@@ -736,6 +753,276 @@ type MobileAccountDragState = {
 };
 let mobileAccountDragState: MobileAccountDragState | null = null;
 let suppressedMobileAccountClick: { uuid: string; until: number } | null = null;
+type MobileListReorderState = {
+  item: HTMLElement;
+  list: HTMLElement;
+  scrollContainer: HTMLElement;
+  itemSelector: string;
+  getKey: (item: HTMLElement) => string | null;
+  key: string;
+  onCommit: (orderedKeys: string[]) => void | Promise<void>;
+  touchId: number;
+  startX: number;
+  startY: number;
+  offsetY: number;
+  latestX: number;
+  latestY: number;
+  holdTimer: number;
+  frame: number;
+  active: boolean;
+  moved: boolean;
+  placeholder: HTMLDivElement | null;
+  targetRow: HTMLElement | null;
+  insertBefore: boolean;
+};
+let mobileListReorderState: MobileListReorderState | null = null;
+let suppressedMobileListClick: { key: string; until: number } | null = null;
+
+function clearMobileListReorder(drag: MobileListReorderState): void {
+  window.clearTimeout(drag.holdTimer);
+  if (drag.frame) window.cancelAnimationFrame(drag.frame);
+  drag.targetRow?.classList.remove("mobile-reorder-target-before", "mobile-reorder-target-after");
+  drag.placeholder?.remove();
+  drag.item.classList.remove("mobile-reorder-dragging");
+  drag.item.style.position = "";
+  drag.item.style.top = "";
+  drag.item.style.left = "";
+  drag.item.style.width = "";
+  drag.item.style.boxSizing = "";
+  drag.item.style.height = "";
+  drag.item.style.margin = "";
+  drag.item.style.zIndex = "";
+  drag.item.style.transition = "";
+  drag.item.style.transform = "";
+  if (mobileListReorderState === drag) mobileListReorderState = null;
+}
+
+function beginMobileListReorder(drag: MobileListReorderState): void {
+  if (mobileListReorderState !== drag || !drag.item.isConnected || !drag.list.isConnected) {
+    clearMobileListReorder(drag);
+    return;
+  }
+  const rect = drag.item.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0 || !drag.item.parentElement) {
+    clearMobileListReorder(drag);
+    return;
+  }
+  drag.offsetY = drag.startY - rect.top;
+  const placeholder = document.createElement("div");
+  placeholder.className = "mobile-reorder-placeholder";
+  placeholder.setAttribute("aria-hidden", "true");
+  placeholder.style.height = `${rect.height}px`;
+  placeholder.style.width = `${rect.width}px`;
+  drag.placeholder = placeholder;
+  drag.item.parentElement.insertBefore(placeholder, drag.item);
+  drag.item.classList.add("mobile-reorder-dragging");
+  drag.item.style.position = "fixed";
+  drag.item.style.top = `${rect.top}px`;
+  drag.item.style.left = `${rect.left}px`;
+  drag.item.style.width = `${rect.width}px`;
+  drag.item.style.height = `${rect.height}px`;
+  drag.item.style.boxSizing = "border-box";
+  drag.item.style.margin = "0";
+  drag.item.style.zIndex = "50";
+  drag.item.style.transition = "none";
+  drag.item.style.transform = "translate3d(0, 0, 0) scale(1.015)";
+  drag.active = true;
+  drag.frame = window.requestAnimationFrame(() => animateMobileListReorder(drag));
+}
+
+function animateMobileListReorder(drag: MobileListReorderState): void {
+  if (mobileListReorderState !== drag || !drag.active || !drag.item.isConnected) {
+    clearMobileListReorder(drag);
+    return;
+  }
+  drag.item.style.transform = `translate3d(0, ${drag.latestY - drag.startY}px, 0) scale(1.015)`;
+  if (drag.moved) {
+    const bounds = drag.scrollContainer.getBoundingClientRect();
+    if (drag.latestY < bounds.top + 34) drag.scrollContainer.scrollTop -= 7;
+    else if (drag.latestY > bounds.bottom - 34) drag.scrollContainer.scrollTop += 7;
+  }
+
+  const bounds = drag.list.getBoundingClientRect();
+  const items = Array.from(drag.list.querySelectorAll<HTMLElement>(drag.itemSelector))
+    .filter((item) => item !== drag.item);
+  let target: HTMLElement | null = null;
+  let insertBefore = true;
+  if (drag.latestY >= bounds.top && drag.latestY <= bounds.bottom) {
+    const hit = document.elementFromPoint(drag.latestX, drag.latestY)
+      ?.closest<HTMLElement>(drag.itemSelector) ?? null;
+    if (hit && hit !== drag.item && drag.list.contains(hit)) {
+      target = hit;
+      const rect = hit.getBoundingClientRect();
+      insertBefore = drag.latestY < rect.top + rect.height / 2;
+    } else {
+      for (const item of items) {
+        const rect = item.getBoundingClientRect();
+        target = item;
+        if (drag.latestY < rect.top + rect.height / 2) {
+          insertBefore = true;
+          break;
+        }
+        insertBefore = false;
+      }
+    }
+  }
+  if (drag.targetRow !== target || drag.insertBefore !== insertBefore) {
+    drag.targetRow?.classList.remove("mobile-reorder-target-before", "mobile-reorder-target-after");
+    drag.targetRow = target;
+    drag.insertBefore = insertBefore;
+    if (target) target.classList.add(insertBefore ? "mobile-reorder-target-before" : "mobile-reorder-target-after");
+  }
+  drag.frame = window.requestAnimationFrame(() => animateMobileListReorder(drag));
+}
+
+function bindMobileLongPressReorder(
+  item: HTMLElement,
+  handle: HTMLElement,
+  list: HTMLElement,
+  itemSelector: string,
+  getKey: (item: HTMLElement) => string | null,
+  onCommit: (orderedKeys: string[]) => void | Promise<void>,
+  canStart: () => boolean
+): void {
+  item.addEventListener("click", (event) => {
+    if (suppressedMobileListClick?.key !== getKey(item) || Date.now() > suppressedMobileListClick.until) return;
+    suppressedMobileListClick = null;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+  handle.addEventListener("touchstart", (event) => {
+    if (event.touches.length !== 1 || !canStart() || mobileAccountDragState || mobileListReorderState) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("button, a, input, select, textarea")) return;
+    const touch = event.changedTouches[0];
+    const key = getKey(item);
+    if (!touch || !key) return;
+    const scrollContainer = item.closest<HTMLElement>(".mobile-im-scroll") ?? list;
+    const drag: MobileListReorderState = {
+      item,
+      list,
+      scrollContainer,
+      itemSelector,
+      getKey,
+      key,
+      onCommit,
+      touchId: touch.identifier,
+      startX: touch.clientX,
+      startY: touch.clientY,
+      offsetY: 0,
+      latestX: touch.clientX,
+      latestY: touch.clientY,
+      holdTimer: 0,
+      frame: 0,
+      active: false,
+      moved: false,
+      placeholder: null,
+      targetRow: null,
+      insertBefore: true,
+    };
+    mobileListReorderState = drag;
+    drag.holdTimer = window.setTimeout(() => beginMobileListReorder(drag), 440);
+  }, { passive: true });
+  handle.addEventListener("touchmove", (event) => {
+    const drag = mobileListReorderState;
+    if (!drag || drag.item !== item) return;
+    if (event.touches.length > 1) {
+      clearMobileListReorder(drag);
+      return;
+    }
+    const touch = Array.from(event.changedTouches).find((entry) => entry.identifier === drag.touchId) ??
+      Array.from(event.touches).find((entry) => entry.identifier === drag.touchId);
+    if (!touch) return;
+    drag.latestX = touch.clientX;
+    drag.latestY = touch.clientY;
+    const distance = Math.hypot(drag.latestX - drag.startX, drag.latestY - drag.startY);
+    if (!drag.active) {
+      if (distance > 9) clearMobileListReorder(drag);
+      return;
+    }
+    event.preventDefault();
+    if (distance > 6) drag.moved = true;
+  }, { passive: false });
+  handle.addEventListener("touchend", (event) => {
+    const drag = mobileListReorderState;
+    if (!drag || drag.item !== item) return;
+    const touch = Array.from(event.changedTouches).find((entry) => entry.identifier === drag.touchId);
+    if (touch) {
+      drag.latestX = touch.clientX;
+      drag.latestY = touch.clientY;
+      if (Math.hypot(drag.latestX - drag.startX, drag.latestY - drag.startY) > 6) drag.moved = true;
+    }
+    const target = drag.targetRow;
+    if (!drag.active || !drag.moved || !target || !drag.list.contains(target) || !canStart()) {
+      clearMobileListReorder(drag);
+      return;
+    }
+    const targetKey = getKey(target);
+    if (!targetKey || target === item) {
+      clearMobileListReorder(drag);
+      return;
+    }
+    const cardsBefore = Array.from(drag.list.querySelectorAll<HTMLElement>(itemSelector));
+    const startTops = new Map<HTMLElement, number>();
+    for (const card of cardsBefore) {
+      startTops.set(card, card === item ? drag.latestY - drag.offsetY : card.getBoundingClientRect().top);
+    }
+    window.clearTimeout(drag.holdTimer);
+    if (drag.frame) window.cancelAnimationFrame(drag.frame);
+    drag.targetRow?.classList.remove("mobile-reorder-target-before", "mobile-reorder-target-after");
+    drag.placeholder?.remove();
+    item.classList.remove("mobile-reorder-dragging");
+    item.style.position = "";
+    item.style.top = "";
+    item.style.left = "";
+    item.style.width = "";
+    item.style.boxSizing = "";
+    item.style.height = "";
+    item.style.margin = "";
+    item.style.zIndex = "";
+    item.style.transition = "";
+    item.style.transform = "";
+    drag.list.insertBefore(item, drag.insertBefore ? target : target.nextSibling);
+    mobileListReorderState = null;
+
+    const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200;
+    if (duration > 0) {
+      const animatedItems: HTMLElement[] = [];
+      const cardsAfter = Array.from(drag.list.querySelectorAll<HTMLElement>(itemSelector));
+      for (const card of cardsAfter) {
+        const startTop = startTops.get(card);
+        if (startTop === undefined) continue;
+        const deltaY = startTop - card.getBoundingClientRect().top;
+        if (Math.abs(deltaY) < 0.5) continue;
+        card.style.transition = "none";
+        card.style.transform = `translate3d(0, ${deltaY}px, 0)`;
+        animatedItems.push(card);
+      }
+      void drag.list.offsetHeight;
+      window.requestAnimationFrame(() => {
+        for (const card of animatedItems) {
+          card.style.transition = `transform ${duration}ms cubic-bezier(0.22, 0.72, 0.18, 1)`;
+          card.style.transform = "translate3d(0, 0, 0)";
+        }
+        window.setTimeout(() => {
+          for (const card of animatedItems) {
+            card.style.transition = "";
+            card.style.transform = "";
+          }
+        }, duration + 40);
+      });
+    }
+    suppressedMobileListClick = { key: drag.key, until: Date.now() + 700 };
+    const orderedKeys = Array.from(drag.list.querySelectorAll<HTMLElement>(itemSelector))
+      .map((card) => getKey(card))
+      .filter((key): key is string => Boolean(key));
+    void drag.onCommit(orderedKeys);
+  }, { passive: true });
+  handle.addEventListener("touchcancel", () => {
+    const drag = mobileListReorderState;
+    if (drag?.item === item) clearMobileListReorder(drag);
+  }, { passive: true });
+}
 
 function clearMobileAccountDrag(drag: MobileAccountDragState): void {
   window.clearTimeout(drag.holdTimer);
@@ -795,9 +1082,9 @@ function animateMobileAccountDrag(drag: MobileAccountDragState): void {
   }
   drag.row.style.transform = `translate3d(0, ${drag.latestY - drag.startY}px, 0) scale(1.015)`;
   if (drag.moved) {
-    const bounds = drag.list.getBoundingClientRect();
-    if (drag.latestY < bounds.top + 34) drag.list.scrollTop -= 7;
-    else if (drag.latestY > bounds.bottom - 34) drag.list.scrollTop += 7;
+    const bounds = drag.scrollContainer.getBoundingClientRect();
+    if (drag.latestY < bounds.top + 34) drag.scrollContainer.scrollTop -= 7;
+    else if (drag.latestY > bounds.bottom - 34) drag.scrollContainer.scrollTop += 7;
   }
 
   const bounds = drag.list.getBoundingClientRect();
@@ -1259,7 +1546,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
 
   for (const acc of state.accounts) {
     const prov = providerMap.get(acc.providerId);
-    if (!prov || !prov.enabled) continue;
+    if (!prov || !prov.enabled || isContactsOnlyProvider(acc.providerId)) continue;
     const directChat = directChatMap.get(`${acc.providerId}:${acc.uuid}`);
     const lastDirect = directChat?.messages[directChat.messages.length - 1];
     const pageError = findAccountPageError(state, acc);
@@ -2087,6 +2374,7 @@ function findAccountPageError(
 }
 
 function isAccountGroupEligible(state: ManagerSnapshot, acc: AccountRecord): boolean {
+  if (isContactsOnlyProvider(acc.providerId)) return false;
   const provider = state.providers.find((p) => p.id === acc.providerId);
   if (!provider || !provider.enabled) return false;
   if (acc.authState !== "authenticated") return false;
@@ -2139,6 +2427,10 @@ function groupHasNeedsAuth(group: GroupChatRecord): boolean {
 
 function isExternalProviderId(providerId: ProviderId): boolean {
   return providerId === "api" || providerId === "cli";
+}
+
+function isContactsOnlyProvider(providerId: ProviderId): boolean {
+  return providerId === "twitter" || providerId === "telegram";
 }
 
 function findAccountRecord(state: ManagerSnapshot, key: AccountKey | null): AccountRecord | undefined {
@@ -2897,6 +3189,25 @@ async function setModal(next: ModalMode): Promise<void> {
   const prevKind = modal.kind;
   const wasActive = prevKind !== "none";
   const isActive = next.kind !== "none";
+  const shouldPushMobileModalHistory =
+    !wasActive &&
+    isActive &&
+    (mobileTab === "me" ||
+      (mobileTab === "contacts" && (next.kind === "add" || next.kind === "external-agents"))) &&
+    Boolean(snapshot && isMobilePlatform(snapshot.platform));
+  const shouldPopMobileModalHistory = wasActive && !isActive && mobileModalHistoryEntry;
+  if (shouldPushMobileModalHistory) {
+    const currentState = window.history.state;
+    const baseState =
+      currentState && typeof currentState === "object"
+        ? (currentState as Record<string, unknown>)
+        : {};
+    window.history.pushState(baseState, "");
+    mobileModalHistoryEntry = true;
+  }
+  if (shouldPopMobileModalHistory) {
+    mobileModalHistoryEntry = false;
+  }
   if (next.kind !== prevKind) {
     shouldAnimateModal = isActive;
     modalOverlayScrollTop = 0;
@@ -2916,6 +3227,9 @@ async function setModal(next: ModalMode): Promise<void> {
     }
   }
   render();
+  if (shouldPopMobileModalHistory) {
+    window.history.back();
+  }
   if (next.kind === "add" || next.kind === "rename") {
     const input = document.querySelector<HTMLInputElement>("#modal-alias-input");
     if (input) {
@@ -3581,7 +3895,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const ineligibleCount = state.accounts.length + extAgents.length - eligibleCount;
 
     const providerGroupsHtml = state.providers
-      .filter((p) => p.enabled && p.id !== "hark")
+      .filter((p) => p.enabled && p.id !== "hark" && !isContactsOnlyProvider(p.id))
       .map((p) => {
         const accs = state.accounts.filter((a) => {
           if (a.providerId !== p.id) return false;
@@ -4265,7 +4579,6 @@ function renderAccountRowHtml(
       <div class="account-header">
         <div class="avatar-wrap">
           ${avatarNodeHtml}
-          ${switching ? `<span class="avatar-spinner"></span>` : ""}
           ${active ? `<span class="status-dot ${isLoggedOut ? "offline" : hasPageError ? "error" : ""}"></span>` : ""}
         </div>
         <div class="account-meta">
@@ -4366,11 +4679,13 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
   const directChatMap = new Map(
     (state.cueDirectChats ?? []).map((c) => [`${c.providerId ?? "cue"}:${c.accountUuid}`, c])
   );
+  const hasGroupChatMessageOrder = mobileMessagesAccountOrder.some((key) => key.startsWith("group:"));
 
   type ImEntry = {
     sortMs: number;
     rank: number;
     html: string;
+    orderKey?: string;
   };
   const entries: ImEntry[] = [];
 
@@ -4410,9 +4725,10 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
 
     entries.push({
       sortMs: lastMsg?.createdAtMs ?? g.createdAtMs,
-      rank: lastMsg ? 0 : 1,
+      rank: hasGroupChatMessageOrder ? 2 : lastMsg ? 0 : 1,
+      orderKey: `group:${g.id}`,
       html: `
-        <div class="im-chat-row im-group-chat-row wx-chat-row wx-mob-chat-row ${active ? "active" : ""}" data-select-group-id="${escapeHtml(g.id)}">
+        <div class="im-chat-row im-group-chat-row wx-chat-row wx-mob-chat-row ${active ? "active" : ""}" data-mobile-message-order-item="group:${escapeHtml(g.id)}" data-select-group-id="${escapeHtml(g.id)}">
           <div class="wx-chat-avatar wx-group-avatar-wrap">
             ${renderGroupAvatarGrid(state, g)}
             ${hasNeedsAuth ? `<span class="wx-presence-dot offline" title="Some members need to sign in again">!</span>` : ""}
@@ -4435,7 +4751,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
 
   for (const acc of state.accounts) {
     const prov = providerMap.get(acc.providerId);
-    if (!prov || !prov.enabled || acc.providerId === "hark") continue;
+    if (!prov || !prov.enabled || acc.providerId === "hark" || isContactsOnlyProvider(acc.providerId)) continue;
     if (
       q &&
       !acc.alias.toLowerCase().includes(q) &&
@@ -4485,9 +4801,10 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
 
     entries.push({
       sortMs: lastMsg?.createdAtMs ?? acc.createdAtMs,
-      rank: lastMsg ? 0 : 2,
+      rank: mobileMessagesAccountOrder.length > 0 ? 2 : lastMsg ? 0 : 2,
+      orderKey: `${acc.providerId}:${acc.uuid}`,
       html: `
-        <div class="wx-chat-row wx-mob-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}">
+        <div class="wx-chat-row wx-mob-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-mobile-message-order-item="${escapeHtml(`${acc.providerId}:${acc.uuid}`)}">
           <div class="wx-chat-avatar ${isAlertSub ? "warn" : ""}">
             ${acc.avatarUrl ? `<img src="${escapeHtml(acc.avatarUrl)}" alt="" class="wx-avatar-img" draggable="false" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`}
             <span class="wx-micro-badge">${renderProviderLogo(prov, "wx-micro-logo")}</span>
@@ -4558,8 +4875,16 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     });
   }
 
+  const messageOrder = new Map(mobileMessagesAccountOrder.map((key, index) => [key, index]));
   entries.sort((a, b) => {
     if (a.rank !== b.rank) return a.rank - b.rank;
+    if (a.orderKey && b.orderKey) {
+      const aOrder = messageOrder.get(a.orderKey);
+      const bOrder = messageOrder.get(b.orderKey);
+      if (aOrder !== undefined || bOrder !== undefined) {
+        return (aOrder ?? Number.MAX_SAFE_INTEGER) - (bOrder ?? Number.MAX_SAFE_INTEGER);
+      }
+    }
     if (a.rank === 0) return b.sortMs - a.sortMs;
     return 0;
   });
@@ -4608,19 +4933,17 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
     : state.groupChats;
   const groupsCollapsed = !forceExpand && mobileCollapsedGroups.has("groups");
   const groupsHtml = `
-    <div class="qq-section">
-      <div class="qq-section-head" data-toggle-qq-group="groups">
+    <div class="qq-section" data-mobile-contact-section="groups">
+      <div class="qq-section-head" data-toggle-qq-group="groups" aria-expanded="${!groupsCollapsed}">
         <span class="qq-chevron ${groupsCollapsed ? "collapsed" : ""}">▾</span>
         <span class="qq-section-icon">${ICON_GROUP}</span>
         <span class="qq-section-title">My group chats</span>
         <span class="qq-section-count">${filteredGroups.length}</span>
         <button id="create-group-btn" class="qq-head-add-btn" type="button" title="Create group chat" aria-label="Create group chat">${ICON_PLUS}</button>
       </div>
-      ${
-        groupsCollapsed
-          ? ""
-          : `<div class="qq-section-body">
-              ${
+      <div class="qq-section-body ${groupsCollapsed ? "is-collapsed" : ""}">
+        <div class="qq-section-inner">
+          ${
                 filteredGroups.length === 0
                   ? `<div class="qq-empty-hint">${query ? "No matching group chats" : "No group chats yet. Click + to create one"}</div>`
                   : filteredGroups
@@ -4660,13 +4983,13 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
                         `;
                       })
                       .join("")
-              }
-            </div>`
-      }
+          }
+        </div>
+      </div>
     </div>
   `;
 
-  const providerSectionsHtml = enabledProviders
+  const providerSectionItems = enabledProviders
     .map((p) => {
       const groupKey = `provider:${p.id}`;
       const allProviderAccs = state.accounts.filter((a) => a.providerId === p.id);
@@ -4677,25 +5000,25 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
               (a.quotaText ?? "").toLowerCase().includes(query)
           )
         : allProviderAccs;
-      if (query && filteredAccs.length === 0) return "";
+      if (query && filteredAccs.length === 0) return null;
       const collapsed = !forceExpand && mobileCollapsedGroups.has(groupKey);
       const authedCount = allProviderAccs.filter((a) => a.authState === "authenticated").length;
       const countText =
         allProviderAccs.length > 0 ? `${authedCount}/${allProviderAccs.length}` : "0";
-      return `
-        <div class="qq-section" data-provider-section="${escapeHtml(p.id)}">
-          <div class="qq-section-head" data-toggle-qq-group="${escapeHtml(groupKey)}">
+      return {
+        key: groupKey,
+        html: `
+        <div class="qq-section" data-provider-section="${escapeHtml(p.id)}" data-mobile-contact-section="${escapeHtml(groupKey)}">
+          <div class="qq-section-head" data-toggle-qq-group="${escapeHtml(groupKey)}" aria-expanded="${!collapsed}">
             <span class="qq-chevron ${collapsed ? "collapsed" : ""}">▾</span>
             <span class="qq-section-logo">${renderProviderLogo(p, "qq-logo-img")}</span>
             <span class="qq-section-title">${escapeHtml(p.name)}</span>
             <span class="qq-section-count">${countText}</span>
             <button class="qq-head-add-btn" data-quick-add-provider="${escapeHtml(p.id)}" type="button" title="Add ${escapeHtml(p.shortName)} account" aria-label="Add account">${ICON_PLUS}</button>
           </div>
-          ${
-            collapsed
-              ? ""
-              : `<div class="qq-section-body">
-                  ${
+          <div class="qq-section-body ${collapsed ? "is-collapsed" : ""}">
+            <div class="qq-section-inner">
+              ${
                     filteredAccs.length === 0
                       ? `<div class="qq-empty-hint">No accounts yet. Click + to add one</div>`
                       : filteredAccs
@@ -4712,13 +5035,14 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
                             )
                           )
                           .join("")
-                  }
-                </div>`
-          }
+              }
+            </div>
+          </div>
         </div>
-      `;
+      `,
+      };
     })
-    .join("");
+    .filter((section): section is { key: string; html: string } => section !== null);
 
   const extAgents = state.externalAgents ?? [];
   const filteredExts = query
@@ -4731,21 +5055,21 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
   const extCollapsed = !forceExpand && mobileCollapsedGroups.has("external");
   const extSectionHtml =
     query && filteredExts.length === 0
-      ? ""
-      : `
-        <div class="qq-section">
-          <div class="qq-section-head" data-toggle-qq-group="external">
+      ? null
+      : {
+          key: "external",
+          html: `
+        <div class="qq-section" data-mobile-contact-section="external">
+          <div class="qq-section-head" data-toggle-qq-group="external" aria-expanded="${!extCollapsed}">
             <span class="qq-chevron ${extCollapsed ? "collapsed" : ""}">▾</span>
             <span class="qq-section-icon">${ICON_USER_PLUS}</span>
             <span class="qq-section-title">API / CLI members</span>
             <span class="qq-section-count">${filteredExts.length}</span>
             <button id="manage-external-agents-btn" class="qq-head-manage-btn" type="button">Manage</button>
           </div>
-          ${
-            extCollapsed
-              ? ""
-              : `<div class="qq-section-body">
-                  ${
+          <div class="qq-section-body ${extCollapsed ? "is-collapsed" : ""}">
+            <div class="qq-section-inner">
+              ${
                     filteredExts.length === 0
                       ? `<div class="qq-empty-hint">No external members. Click Manage to add an OpenAI API member</div>`
                       : filteredExts
@@ -4764,11 +5088,31 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
                           `
                           )
                           .join("")
-                  }
-                </div>`
-          }
+              }
+            </div>
+          </div>
         </div>
-      `;
+      `,
+        };
+
+  const sectionItems = [
+    { key: "groups", html: groupsHtml },
+    ...providerSectionItems,
+    ...(extSectionHtml ? [extSectionHtml] : []),
+  ];
+  const defaultSectionOrder = new Map(sectionItems.map((section, index) => [section.key, index]));
+  const savedSectionOrder = new Map(mobileContactSectionOrder.map((key, index) => [key, index]));
+  sectionItems.sort((a, b) => {
+    const aSaved = savedSectionOrder.get(a.key);
+    const bSaved = savedSectionOrder.get(b.key);
+    if (aSaved !== undefined || bSaved !== undefined) {
+      if (aSaved === undefined) return 1;
+      if (bSaved === undefined) return -1;
+      return aSaved - bSaved;
+    }
+    return (defaultSectionOrder.get(a.key) ?? 0) - (defaultSectionOrder.get(b.key) ?? 0);
+  });
+  const contactSectionsHtml = sectionItems.map((section) => section.html).join("");
 
   return `
     <div class="mobile-im-header wx-mob-header">
@@ -4786,9 +5130,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
     ${conflictsHtml}
     <div class="mobile-im-scroll">
       <div class="qq-group-list">
-        ${groupsHtml}
-        ${providerSectionsHtml}
-        ${extSectionHtml}
+        ${contactSectionsHtml}
       </div>
     </div>
   `;
@@ -6933,6 +7275,10 @@ function initializeMobileNavigationHistory(): void {
   writeMobileNavigationRoute(initialRoute, true);
   window.addEventListener("popstate", (event) => {
     if (!snapshot || !isMobilePlatform(snapshot.platform)) return;
+    if (modal.kind !== "none" && mobileModalHistoryEntry) {
+      mobileModalHistoryEntry = false;
+      void setModal({ kind: "none" });
+    }
     const previous = mobileNavigationRoute;
     const savedRoute = readMobileNavigationRoute(event.state);
     const next = savedRoute ?? { kind: "root" as const, tab: mobileTab };
@@ -7106,6 +7452,74 @@ function render(): void {
   shouldAnimateModal = false;
 }
 
+function showMobileAccountTapRipple(row: HTMLElement, event: MouseEvent): void {
+  const bounds = row.getBoundingClientRect();
+  if (!bounds.width || !bounds.height) return;
+
+  const isKeyboardActivation = event.type === "click" && event.detail === 0;
+  const x = isKeyboardActivation
+    ? bounds.width / 2
+    : Math.max(0, Math.min(bounds.width, event.clientX - bounds.left));
+  const y = isKeyboardActivation
+    ? bounds.height / 2
+    : Math.max(0, Math.min(bounds.height, event.clientY - bounds.top));
+  const radius = Math.ceil(Math.max(
+    Math.hypot(x, y),
+    Math.hypot(bounds.width - x, y),
+    Math.hypot(x, bounds.height - y),
+    Math.hypot(bounds.width - x, bounds.height - y)
+  ));
+  const diameter = radius * 2;
+  const clip = document.createElement("span");
+  clip.className = "mobile-account-tap-ripple";
+  clip.setAttribute("aria-hidden", "true");
+  clip.style.left = `${bounds.left}px`;
+  clip.style.top = `${bounds.top}px`;
+  clip.style.width = `${bounds.width}px`;
+  clip.style.height = `${bounds.height}px`;
+  clip.style.borderRadius = window.getComputedStyle(row).borderRadius;
+  const wave = document.createElement("span");
+  wave.className = "mobile-account-tap-ripple-wave";
+  wave.style.width = `${diameter}px`;
+  wave.style.height = `${diameter}px`;
+  wave.style.left = `${x - radius}px`;
+  wave.style.top = `${y - radius}px`;
+  clip.appendChild(wave);
+  document.body.appendChild(clip);
+  window.setTimeout(() => clip.remove(), 300);
+}
+
+function findMobileAccountTapRippleRow(target: EventTarget | null): HTMLElement | null {
+  const element = target instanceof Element ? target : null;
+  if (!element || element.closest("button, a, input, select, textarea")) return null;
+  return element.closest<HTMLElement>(
+    ".wx-mobile .wx-mob-chat-row[data-mobile-message-order-item][data-switch-uuid], " +
+    ".wx-mobile .qq-section[data-provider-section] [data-provider-id][data-switch-uuid], " +
+    ".wx-mobile .qq-section[data-mobile-contact-section='groups'] .qq-group-item[data-select-group-id], " +
+    ".wx-mobile .qq-section[data-mobile-contact-section='external'] .qq-ext-item[data-mobile-ext-chat-id]"
+  );
+}
+
+let lastMobileAccountRipplePointerDown: { row: HTMLElement; at: number } | null = null;
+
+document.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0 || !event.isPrimary) return;
+  const row = findMobileAccountTapRippleRow(event.target);
+  if (!row) return;
+  showMobileAccountTapRipple(row, event);
+  lastMobileAccountRipplePointerDown = { row, at: performance.now() };
+}, true);
+
+document.addEventListener("click", (event) => {
+  if (event.button !== 0) return;
+  const row = findMobileAccountTapRippleRow(event.target);
+  if (!row) return;
+  const alreadyShownOnPointerDown = lastMobileAccountRipplePointerDown?.row === row &&
+    performance.now() - lastMobileAccountRipplePointerDown.at < 800;
+  lastMobileAccountRipplePointerDown = null;
+  if (!alreadyShownOnPointerDown) showMobileAccountTapRipple(row, event);
+}, true);
+
 function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   const openSyncModal = async () => {
     if (modal.kind !== "none") return;
@@ -7214,15 +7628,69 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLElement>("[data-toggle-qq-group]").forEach((head) => {
     head.addEventListener("click", () => {
       const groupKey = head.dataset.toggleQqGroup;
-      if (!groupKey) return;
+      if (!groupKey || mobileContactQuery.trim()) return;
+      const collapsed = !mobileCollapsedGroups.has(groupKey);
       if (mobileCollapsedGroups.has(groupKey)) {
         mobileCollapsedGroups.delete(groupKey);
       } else {
         mobileCollapsedGroups.add(groupKey);
       }
       saveCollapsedMobileGroups();
-      rerenderPreservingScroll();
+      head.setAttribute("aria-expanded", String(!collapsed));
+      head.querySelector<HTMLElement>(".qq-chevron")?.classList.toggle("collapsed", collapsed);
+      head.parentElement
+        ?.querySelector<HTMLElement>(":scope > .qq-section-body")
+        ?.classList.toggle("is-collapsed", collapsed);
     });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-mobile-contact-section]").forEach((section) => {
+    const handle = section.querySelector<HTMLElement>(".qq-section-head");
+    const list = section.closest<HTMLElement>(".qq-group-list");
+    if (!handle || !list) return;
+    bindMobileLongPressReorder(
+      section,
+      handle,
+      list,
+      ".qq-section[data-mobile-contact-section]",
+      (item) => item.dataset.mobileContactSection ?? null,
+      (orderedKeys) => {
+        mobileContactSectionOrder = orderedKeys;
+        saveStringArrayStorage(MOBILE_CONTACT_SECTION_ORDER_KEY, orderedKeys);
+      },
+      () =>
+        isMobilePlatform(state.platform) &&
+        mobileTab === "contacts" &&
+        modal.kind === "none" &&
+        !busy &&
+        state.conflicts.length === 0 &&
+        !mobileContactQuery.trim() &&
+        list.querySelectorAll("[data-mobile-contact-section]").length > 1
+    );
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-mobile-message-order-item]").forEach((row) => {
+    const list = row.closest<HTMLElement>(".im-chat-list");
+    if (!list) return;
+    bindMobileLongPressReorder(
+      row,
+      row,
+      list,
+      ".wx-mob-chat-row[data-mobile-message-order-item]",
+      (item) => item.dataset.mobileMessageOrderItem ?? null,
+      (orderedKeys) => {
+        mobileMessagesAccountOrder = orderedKeys;
+        saveStringArrayStorage(MOBILE_MESSAGES_ACCOUNT_ORDER_KEY, orderedKeys);
+      },
+      () =>
+        isMobilePlatform(state.platform) &&
+        mobileTab === "messages" &&
+        modal.kind === "none" &&
+        !busy &&
+        state.conflicts.length === 0 &&
+        !mobileMessagesQuery.trim() &&
+        list.querySelectorAll("[data-mobile-message-order-item]").length > 1
+    );
   });
 
   document.querySelector("#mobile-quick-menu-btn")?.addEventListener("click", (ev) => {
@@ -9995,11 +10463,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
-  const mobileReorderEnabled =
-    isMobilePlatform(state.platform) &&
-    state.accounts.filter((account) => account.providerId === provider.id).length > 1 &&
-    state.conflicts.length === 0;
+  const mobileReorderEnabled = isMobilePlatform(state.platform) && state.conflicts.length === 0;
   document.querySelectorAll<HTMLElement>("[data-switch-uuid]").forEach((row) => {
+    const rowProviderId = resolveElementProviderId(row, provider.id);
     row.addEventListener("dragstart", (ev) => {
       if (
         row.getAttribute("draggable") !== "true" ||
@@ -10077,18 +10543,26 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         });
     });
 
-    if (mobileReorderEnabled) {
+    if (
+      mobileReorderEnabled &&
+      row.classList.contains("account-row") &&
+      !mobileContactQuery.trim() &&
+      state.accounts.filter((account) => account.providerId === rowProviderId).length > 1
+    ) {
       row.addEventListener("touchstart", (ev) => {
         if (ev.touches.length !== 1 || modal.kind !== "none" || busy || mobileAccountDragState) return;
         const target = ev.target instanceof Element ? ev.target : null;
         if (target?.closest("button, a, input, select, textarea")) return;
         const touch = ev.changedTouches[0];
         const uuid = row.dataset.switchUuid;
-        const list = row.closest<HTMLElement>(".account-list");
-        if (!touch || !uuid || !list) return;
+        const list = row.closest<HTMLElement>(".qq-section-inner, .account-list");
+        const scrollContainer = row.closest<HTMLElement>(".mobile-im-scroll") ?? list;
+        if (!touch || !uuid || !list || !scrollContainer) return;
         const drag: MobileAccountDragState = {
           row,
           list,
+          scrollContainer,
+          providerId: rowProviderId,
           uuid,
           touchId: touch.identifier,
           startX: touch.clientX,
@@ -10149,7 +10623,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           return;
         }
         const ordered = state.accounts
-          .filter((account) => account.providerId === provider.id)
+          .filter((account) => account.providerId === drag.providerId)
           .map((account) => account.uuid);
         const fromIdx = ordered.indexOf(drag.uuid);
         if (fromIdx === -1) {
@@ -10164,7 +10638,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         }
         ordered.splice(drag.insertBefore ? toIdx : toIdx + 1, 0, drag.uuid);
         const originalOrder = state.accounts
-          .filter((account) => account.providerId === provider.id)
+          .filter((account) => account.providerId === drag.providerId)
           .map((account) => account.uuid);
         if (ordered.every((uuid, index) => uuid === originalOrder[index])) {
           clearMobileAccountDrag(drag);
@@ -10223,7 +10697,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         }
         suppressedMobileAccountClick = { uuid: drag.uuid, until: Date.now() + 700 };
         await callCommand("reorder_accounts", {
-          providerId: provider.id,
+          providerId: drag.providerId,
           orderedUuids: ordered,
         }, null, duration + 30);
       }, { passive: true });

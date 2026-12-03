@@ -14,6 +14,14 @@ impl ProviderId {
     Self("cue".to_string())
   }
 
+  pub fn twitter() -> Self {
+    Self("twitter".to_string())
+  }
+
+  pub fn telegram() -> Self {
+    Self("telegram".to_string())
+  }
+
   pub fn api() -> Self {
     Self("api".to_string())
   }
@@ -34,6 +42,14 @@ impl ProviderId {
     self.0 == "cue"
   }
 
+  pub fn is_twitter(&self) -> bool {
+    self.0 == "twitter"
+  }
+
+  pub fn is_telegram(&self) -> bool {
+    self.0 == "telegram"
+  }
+
   pub fn is_api(&self) -> bool {
     self.0 == "api"
   }
@@ -48,7 +64,7 @@ impl ProviderId {
   }
 
   pub fn is_builtin(&self) -> bool {
-    self.is_muse() || self.is_cue()
+    self.is_muse() || self.is_cue() || self.is_twitter() || self.is_telegram()
   }
 
   pub fn parse(value: &str) -> Option<Self> {
@@ -57,6 +73,8 @@ impl ProviderId {
       || clean == "cue"
       || clean == "api"
       || clean == "cli"
+      || clean == "twitter"
+      || clean == "telegram"
     {
       Some(Self(clean))
     } else {
@@ -166,6 +184,48 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         "idmsa.apple.com".to_string(),
       ],
     },
+    ProviderSpec {
+      info: ProviderInfo {
+        id: ProviderId::twitter(),
+        name: "X / Twitter".to_string(),
+        short_name: "X".to_string(),
+        enabled: true,
+        status_text: "Enabled".to_string(),
+        entry_url: "https://x.com/".to_string(),
+        homepage_url: "https://x.com/".to_string(),
+        callback_origins: vec![
+          "https://x.com".to_string(),
+          "https://twitter.com".to_string(),
+        ],
+        verified_methods: Vec::new(),
+      },
+      allowed_hosts: vec![
+        "x.com".to_string(),
+        "twitter.com".to_string(),
+        "twimg.com".to_string(),
+        "t.co".to_string(),
+      ],
+    },
+    ProviderSpec {
+      info: ProviderInfo {
+        id: ProviderId::telegram(),
+        name: "Telegram".to_string(),
+        short_name: "Telegram".to_string(),
+        enabled: true,
+        status_text: "Enabled".to_string(),
+        entry_url: "https://web.telegram.org/".to_string(),
+        homepage_url: "https://web.telegram.org/".to_string(),
+        callback_origins: vec!["https://web.telegram.org".to_string()],
+        verified_methods: Vec::new(),
+      },
+      allowed_hosts: vec![
+        "web.telegram.org".to_string(),
+        "telegram.org".to_string(),
+        "t.me".to_string(),
+        "telegram.me".to_string(),
+        "telegram-cdn.org".to_string(),
+      ],
+    },
   ]
 }
 
@@ -266,4 +326,32 @@ pub fn is_verified_callback_origin(spec: &ProviderSpec, url: &Url) -> bool {
     .callback_origins
     .iter()
     .any(|allowed| allowed.eq_ignore_ascii_case(&origin))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn twitter_and_telegram_are_builtin_isolated_web_providers() {
+    for (id, entry, allowed_host) in [
+      ("twitter", "https://x.com/", "api.x.com"),
+      ("telegram", "https://web.telegram.org/", "web.telegram.org"),
+    ] {
+      let provider_id = ProviderId::parse(id).expect("provider ID should parse");
+      assert!(provider_id.is_builtin());
+      let spec = resolve_provider(&provider_id).expect("provider should resolve");
+      assert_eq!(spec.info.entry_url, entry);
+      let allowed_url = Url::parse(&format!("https://{allowed_host}/")).unwrap();
+      assert_eq!(
+        classify_top_level_url(&spec, &allowed_url, false),
+        NavigationDecision::AllowHttps
+      );
+      let blocked_url = Url::parse("https://example.com/").unwrap();
+      assert_eq!(
+        classify_top_level_url(&spec, &blocked_url, false),
+        NavigationDecision::Deny
+      );
+    }
+  }
 }

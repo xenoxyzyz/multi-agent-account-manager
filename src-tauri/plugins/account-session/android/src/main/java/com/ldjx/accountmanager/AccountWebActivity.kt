@@ -1089,7 +1089,7 @@ class AccountWebActivity : AppCompatActivity() {
     private fun buildNativeHierarchy() {
         val dark = isDarkTheme()
         val root = FrameLayout(this).apply {
-            setBackgroundColor(if (dark) Color.parseColor("#10141D") else Color.parseColor("#F7F7F7"))
+            setBackgroundColor(if (dark) Color.parseColor("#191919") else Color.parseColor("#EDEDED"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
