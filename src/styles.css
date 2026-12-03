@@ -8533,6 +8533,10 @@ body,
   padding: 8px 10px;
 }
 
+.wx-mobile .wx-mob-chat-header {
+  padding-top: calc(max(env(safe-area-inset-top, 0px), 32px) + 6px);
+}
+
 .wx-mobile .wx-mob-group-header {
   display: flex;
   flex-direction: column;
