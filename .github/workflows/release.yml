@@ -84,7 +84,7 @@ jobs:
           dmg_out="$dmg_dir/account-manager-macos-universal.dmg"
           ok=0
           for attempt in 1 2 3 4 5; do
-            if hdiutil create -volname "叠号" -srcfolder "$dmg_stage" -ov -format UDZO "$dmg_out"; then
+            if hdiutil create -volname "Account Manager" -srcfolder "$dmg_stage" -ov -format UDZO "$dmg_out"; then
               ok=1
               break
             fi

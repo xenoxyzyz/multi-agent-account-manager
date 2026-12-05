@@ -87,8 +87,8 @@ if "        NSCameraUsageDescription:" not in text:
     )
 if "        NSMicrophoneUsageDescription:" not in text:
     text = text.replace(
-        "        NSCameraUsageDescription: 用于扫描局域网同步二维码，快速导入账号与登录态\n",
-        "        NSCameraUsageDescription: 用于扫描局域网同步二维码，快速导入账号与登录态\n        NSMicrophoneUsageDescription: 用于在 AI 助手页面中进行实时语音对话\n",
+        "        NSCameraUsageDescription: Scan sync QR codes to quickly import accounts and login sessions\n",
+        "        NSCameraUsageDescription: Scan sync QR codes to quickly import accounts and login sessions\n        NSMicrophoneUsageDescription: Use voice conversations on AI assistant pages\n",
         1,
     )
 if "        NSAppTransportSecurity:" not in text:

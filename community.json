@@ -1,9 +1,9 @@
 {
-  "title": "加入「叠号」AI交流群",
-  "subtitle": "问题反馈 · 许愿新 AI 平台适配 · 交流多账号玩法",
+  "title": "Join the Account Manager AI community",
+  "subtitle": "Feedback · Request new AI platform integrations · Discuss multi-account workflows",
   "qrUrl": "https://raw.githubusercontent.com/ldjx7/multi-agent-account-manager/main/public/community-qr.jpg",
   "wechatId": "1134249277",
-  "groupTip": "使用手机 QQ 扫一扫加入群聊，或复制群号 1134249277 搜索加入。",
+  "groupTip": "Scan with the QQ mobile app to join, or search for group ID 1134249277.",
   "githubUrl": "https://github.com/ldjx7/multi-agent-account-manager/discussions",
   "updatedAt": "2026-12-02"
 }

@@ -2,6 +2,7 @@ mod group_transport;
 mod platform;
 mod protocol_client;
 mod protocol_cue;
+mod protocol_dot;
 mod protocol_muse;
 mod providers;
 mod proxy_bridge;
@@ -17,17 +18,16 @@ use session_manager::{
   ImportSyncBundleResponse, ManagerSnapshot, ScanQrResult, SessionManager, APP_TITLE,
 };
 use site_adapters::SiteAdaptersSnapshot;
+#[cfg(desktop)]
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use storage::{
   AccountKey, ExternalAgentKind, GroupMemberRole, GroupSharedSkill, GroupWorkflowMode,
   SubscriptionNode,
 };
-use sync_bundle::{
-  ExportSyncBundleResponse, LanSyncShareInfo, WebDavPushResult, WebDavTestResult,
-};
-#[cfg(desktop)]
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use sync_bundle::{ExportSyncBundleResponse, LanSyncShareInfo, WebDavPushResult, WebDavTestResult};
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_account_session as account_session;
 use updater::{InstallUpdateOutcome, InstallUpdateRequest, UpdateCheckResult};
 
 #[cfg(desktop)]
@@ -48,6 +48,7 @@ async fn select_provider(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn add_account(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -59,6 +60,7 @@ async fn add_account(
   raw_cookies: Option<String>,
   proxy_pool_id: Option<String>,
   proxy_pool_node_id: Option<String>,
+  proxy_via_relay: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
   mgr
     .add_account(
@@ -71,11 +73,13 @@ async fn add_account(
       raw_cookies.as_deref(),
       proxy_pool_id.as_deref(),
       proxy_pool_node_id.as_deref(),
+      proxy_via_relay,
     )
     .await
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn rename_account(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -87,6 +91,7 @@ async fn rename_account(
   timezone: Option<String>,
   proxy_pool_id: Option<String>,
   proxy_pool_node_id: Option<String>,
+  proxy_via_relay: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
   mgr
     .update_account_settings(
@@ -99,6 +104,7 @@ async fn rename_account(
       timezone.as_deref(),
       proxy_pool_id.as_deref(),
       proxy_pool_node_id.as_deref(),
+      proxy_via_relay,
     )
     .await
 }
@@ -158,7 +164,9 @@ async fn import_cue_token_or_cookies(
   if webview.label() != "manager" {
     return Err("Only the Account Manager page can import Cue credentials".to_string());
   }
-  mgr.import_cue_token_or_cookies(&app, &uuid, &raw_input).await
+  mgr
+    .import_cue_token_or_cookies(&app, &uuid, &raw_input)
+    .await
 }
 
 #[tauri::command]
@@ -171,12 +179,116 @@ async fn refresh_cue_account_status(
 }
 
 #[tauri::command]
+async fn sync_cue_agents(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  uuid: String,
+) -> Result<ManagerSnapshot, String> {
+  mgr.sync_cue_agents(&app, &uuid).await
+}
+
+#[tauri::command]
+async fn select_cue_agent(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  uuid: String,
+  agent_uid: String,
+) -> Result<ManagerSnapshot, String> {
+  mgr.select_cue_agent(&app, &uuid, &agent_uid).await
+}
+
+#[tauri::command]
+async fn save_cue_custom_role(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  uuid: String,
+  role_id: Option<String>,
+  name: String,
+  session_uid: Option<String>,
+  role_prompt: Option<String>,
+) -> Result<ManagerSnapshot, String> {
+  mgr
+    .save_cue_custom_role(
+      &app,
+      &uuid,
+      role_id.as_deref(),
+      &name,
+      session_uid.as_deref(),
+      role_prompt.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn delete_cue_custom_role(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  uuid: String,
+  role_id: String,
+) -> Result<ManagerSnapshot, String> {
+  mgr.delete_cue_custom_role(&app, &uuid, &role_id).await
+}
+
+#[tauri::command]
 async fn logout_cue_account(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
   uuid: String,
 ) -> Result<ManagerSnapshot, String> {
   mgr.logout_cue_account(&app, &uuid).await
+}
+
+#[tauri::command]
+async fn start_dot_browser_login(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("Only the Account Manager page can start ChatGPT Dot authorization".to_string());
+  }
+  mgr.start_dot_browser_login(&app, &uuid).await
+}
+
+#[tauri::command]
+async fn cancel_dot_browser_login(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("Only the Account Manager page can cancel a pending ChatGPT Dot login".to_string());
+  }
+  mgr.cancel_dot_browser_login(&app, &uuid).await
+}
+
+#[tauri::command]
+async fn complete_dot_oauth_callback(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+  input: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("Only the Account Manager page can import ChatGPT Dot credentials".to_string());
+  }
+  mgr.complete_dot_oauth_callback(&app, &uuid, &input).await
+}
+
+#[tauri::command]
+async fn logout_dot_account(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("Only the Account Manager page can sign out of the ChatGPT Dot account".to_string());
+  }
+  mgr.logout_dot_account(&app, &uuid).await
 }
 
 #[tauri::command]
@@ -229,7 +341,9 @@ async fn set_account_lightweight_chat(
   enabled: bool,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("Only the Account Manager page can switch lightweight direct chat mode".to_string());
+    return Err(
+      "Only the Account Manager page can switch lightweight direct chat mode".to_string(),
+    );
   }
   mgr
     .set_account_lightweight_chat(&app, &provider_id, &uuid, enabled)
@@ -342,7 +456,9 @@ async fn set_protocol_capture_enabled(
   enabled: bool,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("Only the Account Manager page can toggle protocol capture diagnostics".to_string());
+    return Err(
+      "Only the Account Manager page can toggle protocol capture diagnostics".to_string(),
+    );
   }
   mgr.set_protocol_capture_enabled(&app, enabled).await
 }
@@ -402,7 +518,9 @@ async fn switch_account(
   uuid: String,
   theme_mode: Option<String>,
 ) -> Result<ManagerSnapshot, String> {
-  mgr.switch_account_with_theme(&app, &provider_id, &uuid, theme_mode).await
+  mgr
+    .switch_account_with_theme(&app, &provider_id, &uuid, theme_mode)
+    .await
 }
 
 #[tauri::command]
@@ -412,6 +530,22 @@ async fn set_modal_active(
   active: bool,
 ) -> Result<ManagerSnapshot, String> {
   mgr.set_modal_active(&app, active).await
+}
+
+#[tauri::command]
+async fn set_ui_zoom(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  zoom_percent: u16,
+  persist: Option<bool>,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("Only the Account Manager page can change the zoom level".to_string());
+  }
+  mgr
+    .set_ui_zoom(&app, zoom_percent, persist.unwrap_or(true))
+    .await
 }
 
 #[tauri::command]
@@ -428,8 +562,13 @@ async fn set_desktop_left_pane_width(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
   width: f64,
+  top_offset: Option<f64>,
+  viewport_width: Option<f64>,
+  viewport_height: Option<f64>,
 ) -> Result<(), String> {
-  mgr.set_desktop_left_pane_width(&app, width).await
+  mgr
+    .set_desktop_left_pane_width(&app, width, top_offset, viewport_width, viewport_height)
+    .await
 }
 
 #[tauri::command]
@@ -479,7 +618,9 @@ async fn trigger_quota_sync(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn test_account_proxy(
+  app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
   webview: tauri::Webview,
   provider_id: String,
@@ -487,17 +628,46 @@ async fn test_account_proxy(
   account_uuid: Option<String>,
   proxy_pool_id: Option<String>,
   proxy_pool_node_id: Option<String>,
+  proxy_via_relay: Option<bool>,
 ) -> Result<ProxyTestResult, String> {
   if webview.label() != "manager" {
     return Err("Only the account management page can test the proxy connection".to_string());
   }
   mgr
     .test_account_proxy(
+      &app,
       &provider_id,
       &proxy_url,
       account_uuid.as_deref(),
       proxy_pool_id.as_deref(),
       proxy_pool_node_id.as_deref(),
+      proxy_via_relay,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn update_relay_proxy_settings(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  enabled: bool,
+  pool_id: Option<String>,
+  node_id: Option<String>,
+  manual_url: Option<String>,
+  bypass_tun: Option<bool>,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("Only the Account Manager page can configure the global upstream proxy".to_string());
+  }
+  mgr
+    .update_relay_proxy_settings(
+      &app,
+      enabled,
+      pool_id.as_deref(),
+      node_id.as_deref(),
+      manual_url.as_deref(),
+      bypass_tun,
     )
     .await
 }
@@ -509,7 +679,7 @@ async fn fetch_subscription_nodes(
   source: String,
 ) -> Result<Vec<SubscriptionNode>, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以拉取订阅节点".to_string());
+    return Err("Only the Account Manager page can fetch subscription nodes".to_string());
   }
   mgr.fetch_subscription_nodes(&source).await
 }
@@ -637,8 +807,14 @@ async fn update_app_settings(
   isolate_same_proxy_keep_alive: Option<bool>,
   silent_sync_interval_mins: Option<u16>,
   enable_protocol_transport: Option<bool>,
+  ui_zoom_percent: Option<u16>,
   reply_notification_enabled: Option<bool>,
   reply_sound_enabled: Option<bool>,
+  reply_sound_preset: Option<String>,
+  reply_sound_volume: Option<u8>,
+  reply_sound_custom_name: Option<String>,
+  reply_sound_custom_data_url: Option<String>,
+  clear_reply_sound_custom: Option<bool>,
   notify_only_when_background: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
@@ -653,8 +829,14 @@ async fn update_app_settings(
       isolate_same_proxy_keep_alive,
       silent_sync_interval_mins,
       enable_protocol_transport,
+      ui_zoom_percent,
       reply_notification_enabled,
       reply_sound_enabled,
+      reply_sound_preset,
+      reply_sound_volume,
+      reply_sound_custom_name,
+      reply_sound_custom_data_url,
+      clear_reply_sound_custom,
       notify_only_when_background,
     )
     .await
@@ -669,9 +851,11 @@ async fn test_reply_notification(
   enable_sound: bool,
 ) -> Result<(), String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以测试通知".to_string());
+    return Err("Only the Account Manager page can test notifications".to_string());
   }
-  mgr.test_reply_notification(&app, enable_popup, enable_sound).await
+  mgr
+    .test_reply_notification(&app, enable_popup, enable_sound)
+    .await
 }
 
 #[tauri::command]
@@ -684,7 +868,7 @@ async fn switch_direct_chat_topic(
   topic_id: String,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以切换对话话题".to_string());
+    return Err("Only the Account Manager page can switch conversation topics".to_string());
   }
   mgr
     .switch_direct_chat_topic(&app, &provider_id, &uuid, &topic_id)
@@ -701,7 +885,7 @@ async fn delete_direct_chat_topic(
   topic_id: String,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以删除历史话题".to_string());
+    return Err("Only the Account Manager page can delete conversation history".to_string());
   }
   mgr
     .delete_direct_chat_topic(&app, &provider_id, &uuid, &topic_id)
@@ -719,7 +903,7 @@ async fn save_prompt_template(
   content: String,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以保存提示词模板".to_string());
+    return Err("Only the Account Manager page can save prompt templates".to_string());
   }
   mgr
     .save_prompt_template(&app, id.as_deref(), &shortcut, &title, &content)
@@ -734,7 +918,7 @@ async fn delete_prompt_template(
   id: String,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以删除提示词模板".to_string());
+    return Err("Only the Account Manager page can delete prompt templates".to_string());
   }
   mgr.delete_prompt_template(&app, &id).await
 }
@@ -750,7 +934,7 @@ async fn add_custom_provider(
   allowed_hosts: Option<Vec<String>>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以添加自定义站点".to_string());
+    return Err("Only the Account Manager page can add custom sites".to_string());
   }
   mgr
     .add_custom_provider(
@@ -771,7 +955,7 @@ async fn delete_custom_provider(
   provider_id: String,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以删除自定义站点".to_string());
+    return Err("Only the Account Manager page can delete custom sites".to_string());
   }
   mgr.delete_custom_provider(&app, &provider_id).await
 }
@@ -793,7 +977,7 @@ async fn update_webdav_auto_sync(
   auto_include_proxy: bool,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以配置 WebDAV 自动同步".to_string());
+    return Err("Only the Account Manager page can configure automatic WebDAV sync".to_string());
   }
   mgr
     .update_webdav_auto_sync(
@@ -846,7 +1030,12 @@ async fn import_sync_bundle(
     return Err("Only the account management page can import a sync backup".to_string());
   }
   mgr
-    .import_sync_bundle(&app, bundle_json, passphrase, include_proxy.unwrap_or(false))
+    .import_sync_bundle(
+      &app,
+      bundle_json,
+      passphrase,
+      include_proxy.unwrap_or(false),
+    )
     .await
 }
 
@@ -1134,7 +1323,9 @@ async fn start_group_new_topic(
   if webview.label() != "manager" {
     return Err("Only the account management page can start a new topic".to_string());
   }
-  mgr.start_group_new_topic(group_id, keep_shared_context).await
+  mgr
+    .start_group_new_topic(group_id, keep_shared_context)
+    .await
 }
 
 #[tauri::command]
@@ -1147,7 +1338,9 @@ async fn update_group_knowledge(
   member_roles: Vec<GroupMemberRole>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
-    return Err("Only the account management page can save group chat knowledge settings".to_string());
+    return Err(
+      "Only the account management page can save group chat knowledge settings".to_string(),
+    );
   }
   mgr
     .update_group_knowledge(group_id, shared_context, shared_skills, member_roles)
@@ -1186,7 +1379,9 @@ async fn upsert_external_agent(
     return Err("Only the account management page can manage API / CLI members".to_string());
   }
   mgr
-    .upsert_external_agent(id, kind, name, base_url, api_key, model, command, args, workdir)
+    .upsert_external_agent(
+      id, kind, name, base_url, api_key, model, command, args, workdir,
+    )
     .await
 }
 
@@ -1304,21 +1499,31 @@ async fn window_control(
     };
     match action.as_str() {
       "start_dragging" => {
-        win.start_dragging().map_err(|e| format!("Failed to drag window: {e}"))?;
+        win
+          .start_dragging()
+          .map_err(|e| format!("Failed to drag window: {e}"))?;
       }
       "minimize" => {
-        win.minimize().map_err(|e| format!("Failed to minimize window: {e}"))?;
+        win
+          .minimize()
+          .map_err(|e| format!("Failed to minimize window: {e}"))?;
       }
       "toggle_maximize" => {
         let max = win.is_maximized().unwrap_or(false);
         if max {
-          win.unmaximize().map_err(|e| format!("Failed to restore window: {e}"))?;
+          win
+            .unmaximize()
+            .map_err(|e| format!("Failed to restore window: {e}"))?;
         } else {
-          win.maximize().map_err(|e| format!("Failed to maximize window: {e}"))?;
+          win
+            .maximize()
+            .map_err(|e| format!("Failed to maximize window: {e}"))?;
         }
       }
       "close" => {
-        win.close().map_err(|e| format!("Failed to close window: {e}"))?;
+        win
+          .close()
+          .map_err(|e| format!("Failed to close window: {e}"))?;
       }
       _ => {}
     }
@@ -1386,9 +1591,8 @@ fn try_forward_cue_callback_from_cli() -> bool {
     .append_pair("url", &raw_url)
     .finish();
   if let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) {
-    let req = format!(
-      "GET /cue-callback?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
-    );
+    let req =
+      format!("GET /cue-callback?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
     let _ = stream.write_all(req.as_bytes());
     let _ = stream.flush();
   }
@@ -1402,8 +1606,7 @@ pub fn run() {
     return;
   }
 
-  let builder = tauri::Builder::default()
-    .plugin(tauri_plugin_notification::init());
+  let builder = tauri::Builder::default().plugin(tauri_plugin_notification::init());
 
   #[cfg(desktop)]
   let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
@@ -1422,9 +1625,16 @@ pub fn run() {
         use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
         use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-        let toggle_item = MenuItem::with_id(app, "tray_toggle", "Show / Hide Window", true, None::<&str>)?;
+        let toggle_item =
+          MenuItem::with_id(app, "tray_toggle", "Show / Hide Window", true, None::<&str>)?;
         let sep_item = PredefinedMenuItem::separator(app)?;
-        let quit_item = MenuItem::with_id(app, "tray_quit", "Quit Account Switcher", true, None::<&str>)?;
+        let quit_item = MenuItem::with_id(
+          app,
+          "tray_quit",
+          "Quit Account Switcher",
+          true,
+          None::<&str>,
+        )?;
         let tray_menu = Menu::with_items(app, &[&toggle_item, &sep_item, &quit_item])?;
         let tray_icon = match app.default_window_icon().cloned() {
           Some(icon) => icon,
@@ -1467,22 +1677,27 @@ pub fn run() {
         let main_window_builder = main_window_builder.decorations(false);
         let main_window = main_window_builder.build()?;
 
-        let manager_builder =
-          tauri::webview::WebviewBuilder::new("manager", tauri::WebviewUrl::App("index.html".into()))
-            .disable_drag_drop_handler()
-            .on_navigation(|url| {
-              url.scheme() == "tauri"
-                || url.domain() == Some("tauri.localhost")
-                || (cfg!(dev) && url.host_str() == Some("localhost"))
-            });
+        let manager_builder = tauri::webview::WebviewBuilder::new(
+          "manager",
+          tauri::WebviewUrl::App("index.html".into()),
+        )
+        .disable_drag_drop_handler()
+        .on_navigation(|url| {
+          url.scheme() == "tauri"
+            || url.domain() == Some("tauri.localhost")
+            || (cfg!(dev) && url.host_str() == Some("localhost"))
+        });
 
         let _manager_wv = main_window.add_child(
           manager_builder,
           tauri::LogicalPosition::new(0.0, 0.0),
           tauri::LogicalSize::new(1240.0, 800.0),
         )?;
+        let initial_zoom = session_mgr.ui_zoom_factor();
         #[cfg(windows)]
-        platform::lock_windows_manager_webview_zoom(&_manager_wv);
+        platform::lock_windows_manager_webview_zoom(&_manager_wv, initial_zoom);
+        #[cfg(not(windows))]
+        let _ = _manager_wv.set_zoom(initial_zoom);
 
         let app_for_resize = app.handle().clone();
         let mgr_for_resize = Arc::clone(&session_mgr);
@@ -1522,7 +1737,7 @@ pub fn run() {
       #[cfg(mobile)]
       {
         let _ = APP_TITLE;
-        tauri::WebviewWindowBuilder::new(
+        let _ = tauri::WebviewWindowBuilder::new(
           app,
           "manager",
           tauri::WebviewUrl::App("index.html".into()),
@@ -1578,6 +1793,7 @@ pub fn run() {
       add_account,
       rename_account,
       test_account_proxy,
+      update_relay_proxy_settings,
       fetch_subscription_nodes,
       save_proxy_pool,
       delete_proxy_pool,
@@ -1588,7 +1804,15 @@ pub fn run() {
       start_cue_browser_login,
       import_cue_token_or_cookies,
       refresh_cue_account_status,
+      sync_cue_agents,
+      select_cue_agent,
+      save_cue_custom_role,
+      delete_cue_custom_role,
       logout_cue_account,
+      start_dot_browser_login,
+      cancel_dot_browser_login,
+      complete_dot_oauth_callback,
+      logout_dot_account,
       cancel_cue_browser_waiting,
       send_cue_direct_message,
       clear_cue_direct_chat,
@@ -1608,6 +1832,7 @@ pub fn run() {
       reveal_downloaded_file,
       switch_account,
       set_modal_active,
+      set_ui_zoom,
       set_desktop_drawer_open,
       set_desktop_left_pane_width,
       set_app_theme,

@@ -1,6 +1,6 @@
 {
   "productName": "Account Manager Test",
-  "version": "0.4.19",
+  "version": "0.5.0",
   "identifier": "com.xenoxyzyz.accountmanagertest",
   "build": {
     "beforeDevCommand": "node scripts/sync-android-resources.mjs && npm run dev",

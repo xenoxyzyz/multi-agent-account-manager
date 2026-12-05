@@ -91,11 +91,70 @@ pub fn default_global_shortcut() -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RelayProxyConfig {
+  #[serde(default)]
+  pub enabled: bool,
+  #[serde(default)]
+  pub pool_id: Option<String>,
+  #[serde(default)]
+  pub node_id: Option<String>,
+  #[serde(default)]
+  pub manual_url: Option<String>,
+  #[serde(default = "default_true")]
+  pub bypass_tun: bool,
+}
+
+impl Default for RelayProxyConfig {
+  fn default() -> Self {
+    Self {
+      enabled: false,
+      pool_id: None,
+      node_id: None,
+      manual_url: None,
+      bypass_tun: true,
+    }
+  }
+}
+
+pub const VALID_REPLY_SOUND_PRESETS: &[&str] = &["crystal", "pop", "marimba", "piano"];
+
+pub fn normalize_reply_sound_preset(raw: &str) -> String {
+  let normalized = raw.trim().to_ascii_lowercase();
+  if VALID_REPLY_SOUND_PRESETS.contains(&normalized.as_str()) {
+    normalized
+  } else {
+    "crystal".to_string()
+  }
+}
+
+fn default_reply_sound_preset() -> String {
+  "crystal".to_string()
+}
+
+pub const MIN_UI_ZOOM_PERCENT: u16 = 70;
+pub const MAX_UI_ZOOM_PERCENT: u16 = 150;
+
+pub fn normalize_ui_zoom_percent(raw: u16) -> u16 {
+  raw.clamp(MIN_UI_ZOOM_PERCENT, MAX_UI_ZOOM_PERCENT)
+}
+
+fn default_ui_zoom_percent() -> u16 {
+  100
+}
+
+fn default_reply_sound_volume() -> u8 {
+  85
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettings {
   #[serde(default = "default_true")]
   pub minimize_to_tray: bool,
   #[serde(default = "default_global_shortcut")]
   pub global_shortcut: String,
+  #[serde(default = "default_ui_zoom_percent")]
+  pub ui_zoom_percent: u16,
   #[serde(default)]
   pub auto_approve: bool,
   #[serde(default = "default_true")]
@@ -108,8 +167,18 @@ pub struct AppSettings {
   pub reply_notification_enabled: bool,
   #[serde(default = "default_true")]
   pub reply_sound_enabled: bool,
+  #[serde(default = "default_reply_sound_preset")]
+  pub reply_sound_preset: String,
+  #[serde(default = "default_reply_sound_volume")]
+  pub reply_sound_volume: u8,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub reply_sound_custom_name: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub reply_sound_custom_data_url: Option<String>,
   #[serde(default)]
   pub notify_only_when_background: bool,
+  #[serde(default)]
+  pub relay_proxy: RelayProxyConfig,
   #[serde(default)]
   pub webdav: WebDavConfig,
 }
@@ -119,13 +188,19 @@ impl Default for AppSettings {
     Self {
       minimize_to_tray: true,
       global_shortcut: default_global_shortcut(),
+      ui_zoom_percent: default_ui_zoom_percent(),
       auto_approve: false,
       isolate_same_proxy_keep_alive: true,
       silent_sync_interval_mins: default_silent_sync_interval_mins(),
       enable_protocol_transport: true,
       reply_notification_enabled: true,
       reply_sound_enabled: true,
+      reply_sound_preset: default_reply_sound_preset(),
+      reply_sound_volume: default_reply_sound_volume(),
+      reply_sound_custom_name: None,
+      reply_sound_custom_data_url: None,
       notify_only_when_background: false,
+      relay_proxy: RelayProxyConfig::default(),
       webdav: WebDavConfig::default(),
     }
   }
@@ -212,6 +287,24 @@ pub struct ProxyPool {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CueAgentProfile {
+  pub agent_uid: String,
+  pub session_uid: String,
+  pub name: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub description: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub avatar_url: Option<String>,
+  #[serde(default)]
+  pub is_manus: bool,
+  #[serde(default)]
+  pub is_custom: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub role_prompt: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AccountRecord {
   pub provider_id: ProviderId,
   pub uuid: String,
@@ -223,6 +316,8 @@ pub struct AccountRecord {
   pub proxy_url: Option<String>,
   #[serde(default)]
   pub custom_url: Option<String>,
+  #[serde(default)]
+  pub proxy_via_relay: bool,
   #[serde(default)]
   pub proxy_pool_id: Option<String>,
   #[serde(default)]
@@ -245,6 +340,10 @@ pub struct AccountRecord {
   pub cookie_session_only: bool,
   #[serde(default)]
   pub lightweight_chat: bool,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub cue_agents: Vec<CueAgentProfile>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub active_cue_agent_uid: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -286,6 +385,8 @@ pub struct GroupMemberRole {
   pub member: AccountKey,
   #[serde(default)]
   pub role: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cue_agent_uid: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -474,26 +575,29 @@ pub fn default_prompt_templates() -> Vec<PromptTemplate> {
     PromptTemplate {
       id: "builtin-sum".to_string(),
       shortcut: "sum".to_string(),
-      title: "总结核心要点".to_string(),
-      content: "请用条理清晰的分点方式总结以上内容的核心结论、关键数据与待办事项：\n".to_string(),
+      title: "Summarize Key Points".to_string(),
+      content: "Summarize the main conclusions, key data, and action items above in clear, organized bullet points:\n".to_string(),
     },
     PromptTemplate {
       id: "builtin-tr".to_string(),
       shortcut: "tr".to_string(),
-      title: "中英专业翻译".to_string(),
-      content: "请将以下内容自然准确地翻译为简体中文（如原文已是中文则译为地道英文），保留专业术语：\n".to_string(),
+      title: "Professional Translation".to_string(),
+      content:
+        "Translate the following text naturally and accurately into English. Preserve specialized terminology:\n"
+          .to_string(),
     },
     PromptTemplate {
       id: "builtin-code".to_string(),
       shortcut: "code".to_string(),
-      title: "代码审查与优化".to_string(),
-      content: "请审查以下代码或报错信息，指出潜在 bug、性能隐患并给出直接可运行的修改方案：\n".to_string(),
+      title: "Code Review and Optimization".to_string(),
+      content: "Review the following code or error message, identify potential bugs and performance issues, and provide a ready-to-run solution:\n"
+        .to_string(),
     },
     PromptTemplate {
       id: "builtin-polish".to_string(),
       shortcut: "polish".to_string(),
-      title: "润色与精简表达".to_string(),
-      content: "请在不改变原意的前提下润色以下文案，使表达更简洁、专业且重点突出：\n".to_string(),
+      title: "Polish and Condense".to_string(),
+      content: "Polish the following text without changing its meaning, making it more concise, professional, and focused:\n".to_string(),
     },
   ]
 }
@@ -587,13 +691,17 @@ pub fn now_ms() -> u64 {
 }
 
 pub fn normalize_uuid(raw: &str) -> Option<String> {
-  Uuid::parse_str(raw.trim()).ok().map(|u| u.hyphenated().to_string())
+  Uuid::parse_str(raw.trim())
+    .ok()
+    .map(|u| u.hyphenated().to_string())
 }
 
 pub fn detect_conflicts(accounts: &[AccountRecord]) -> Vec<ConflictItem> {
   let mut by_uuid: BTreeMap<String, Vec<ProviderId>> = BTreeMap::new();
   for acc in accounts {
-    if !acc.provider_id.is_builtin() { continue; }
+    if !acc.provider_id.is_builtin() {
+      continue;
+    }
     let entry = by_uuid.entry(acc.uuid.clone()).or_default();
     if !entry.contains(&acc.provider_id) {
       entry.push(acc.provider_id.clone());
@@ -664,7 +772,11 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         dirty = true;
         continue;
       };
-      let raw_id = cp_obj.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+      let raw_id = cp_obj
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
       let Some(pid) = ProviderId::parse(raw_id).filter(|p| p.is_custom()) else {
         dirty = true;
         continue;
@@ -689,7 +801,8 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         dirty = true;
         continue;
       };
-      if parsed_url.scheme() != "https" || parsed_url.host_str().is_none_or(|h| h.trim().is_empty()) {
+      if parsed_url.scheme() != "https" || parsed_url.host_str().is_none_or(|h| h.trim().is_empty())
+      {
         valid_custom_ids.remove(pid.as_str());
         dirty = true;
         continue;
@@ -748,7 +861,10 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         .and_then(|v| v.as_str())
         .ok_or_else(|| "Account is missing a UUID".to_string())?;
       let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "Invalid account UUID".to_string())?;
-      let provider_id = match item_obj.get("providerId").or_else(|| item_obj.get("provider_id")) {
+      let provider_id = match item_obj
+        .get("providerId")
+        .or_else(|| item_obj.get("provider_id"))
+      {
         Some(v) => {
           let s = v.as_str().ok_or_else(|| "Invalid providerId".to_string())?;
           match ProviderId::parse_stored(s) {
@@ -844,7 +960,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         .or_else(|| item_obj.get("quota_percent"))
         .and_then(|v| v.as_u64())
         .map(|n| n.min(100) as u8);
-      if quota_detail.is_none() && quota_text.as_deref() == Some("剩余额度 100%") {
+      if quota_detail.is_none() && quota_text.as_deref() == Some("\u{5269}\u{4f59}\u{989d} 100%") {
         quota_text = None;
         quota_percent = None;
       }
@@ -891,6 +1007,27 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       } else {
         None
       };
+      let proxy_via_relay = if proxy_pool_id.is_none() && proxy_url.is_some() {
+        item_obj
+          .get("proxyViaRelay")
+          .or_else(|| item_obj.get("proxy_via_relay"))
+          .and_then(|v| v.as_bool())
+          .unwrap_or(false)
+      } else {
+        false
+      };
+      let cue_agents = item_obj
+        .get("cueAgents")
+        .or_else(|| item_obj.get("cue_agents"))
+        .and_then(|v| serde_json::from_value::<Vec<CueAgentProfile>>(v.clone()).ok())
+        .unwrap_or_default();
+      let active_cue_agent_uid = item_obj
+        .get("activeCueAgentUid")
+        .or_else(|| item_obj.get("active_cue_agent_uid"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
 
       accounts.push(AccountRecord {
         provider_id,
@@ -900,6 +1037,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         auto_alias,
         proxy_url,
         custom_url,
+        proxy_via_relay,
         proxy_pool_id,
         proxy_pool_node_id,
         timezone,
@@ -911,6 +1049,8 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         cookie_expires_at_ms,
         cookie_session_only,
         lightweight_chat,
+        cue_agents,
+        active_cue_agent_uid,
       });
     }
   }
@@ -1005,12 +1145,77 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
     {
       settings.reply_sound_enabled = sound;
     }
+    if let Some(preset) = settings_obj
+      .get("replySoundPreset")
+      .or_else(|| settings_obj.get("reply_sound_preset"))
+      .and_then(|v| v.as_str())
+    {
+      settings.reply_sound_preset = normalize_reply_sound_preset(preset);
+    }
+    if let Some(vol) = settings_obj
+      .get("replySoundVolume")
+      .or_else(|| settings_obj.get("reply_sound_volume"))
+      .and_then(|v| v.as_u64())
+    {
+      settings.reply_sound_volume = vol.min(100) as u8;
+    }
+    if let Some(name) = settings_obj
+      .get("replySoundCustomName")
+      .or_else(|| settings_obj.get("reply_sound_custom_name"))
+      .and_then(|v| v.as_str())
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    {
+      settings.reply_sound_custom_name = Some(name.chars().take(120).collect());
+    }
+    if let Some(data_url) = settings_obj
+      .get("replySoundCustomDataUrl")
+      .or_else(|| settings_obj.get("reply_sound_custom_data_url"))
+      .and_then(|v| v.as_str())
+      .map(str::trim)
+      .filter(|s| s.starts_with("data:audio/") && s.len() <= 2_900_000)
+    {
+      settings.reply_sound_custom_data_url = Some(data_url.to_string());
+    }
+    if settings.reply_sound_custom_data_url.is_none() {
+      settings.reply_sound_custom_name = None;
+    }
+    if let Some(zoom) = settings_obj
+      .get("uiZoomPercent")
+      .or_else(|| settings_obj.get("ui_zoom_percent"))
+      .and_then(|v| v.as_u64())
+    {
+      settings.ui_zoom_percent = normalize_ui_zoom_percent(zoom.min(u16::MAX as u64) as u16);
+    }
     if let Some(bg_only) = settings_obj
       .get("notifyOnlyWhenBackground")
       .or_else(|| settings_obj.get("notify_only_when_background"))
       .and_then(|v| v.as_bool())
     {
       settings.notify_only_when_background = bg_only;
+    }
+    if let Some(relay_val) = settings_obj
+      .get("relayProxy")
+      .or_else(|| settings_obj.get("relay_proxy"))
+    {
+      if let Ok(parsed_relay) = serde_json::from_value::<RelayProxyConfig>(relay_val.clone()) {
+        settings.relay_proxy = RelayProxyConfig {
+          enabled: parsed_relay.enabled,
+          pool_id: parsed_relay
+            .pool_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+          node_id: parsed_relay
+            .node_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+          manual_url: parsed_relay
+            .manual_url
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+          bypass_tun: parsed_relay.bypass_tun,
+        };
+      }
     }
     if let Some(webdav_obj) = settings_obj.get("webdav").and_then(|v| v.as_object()) {
       if let Some(u) = webdav_obj.get("url").and_then(|v| v.as_str()) {
@@ -1309,7 +1514,9 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming => {
               dirty = true;
               if content.trim().is_empty() {
-                error.get_or_insert_with(|| "Generation was not completed before the app last exited".to_string());
+                error.get_or_insert_with(|| {
+                  "Generation was not completed before the app last exited".to_string()
+                });
                 GroupReplyStatus::Error
               } else {
                 GroupReplyStatus::Done
@@ -1349,9 +1556,12 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             .get("pendingApproval")
             .or_else(|| msg_obj.get("pending_approval"))
             .and_then(|v| serde_json::from_value::<DirectApprovalRequest>(v.clone()).ok());
-          let status = if status == GroupReplyStatus::WaitingApproval && pending_approval.is_none() {
+          let status = if status == GroupReplyStatus::WaitingApproval && pending_approval.is_none()
+          {
             dirty = true;
-            error.get_or_insert_with(|| "The previous authorization request was incomplete".to_string());
+            error.get_or_insert_with(|| {
+              "The previous authorization request was incomplete".to_string()
+            });
             GroupReplyStatus::Error
           } else {
             status
@@ -1478,10 +1688,18 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             .and_then(|v| v.as_str())
             .map(|s| s.trim().chars().take(120).collect())
             .unwrap_or_default();
-          if !role_str.is_empty() {
+          let cue_agent_uid = r_obj
+            .get("cueAgentUid")
+            .or_else(|| r_obj.get("cue_agent_uid"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+          if !role_str.is_empty() || cue_agent_uid.is_some() {
             member_roles.push(GroupMemberRole {
               member: m_key,
               role: role_str,
+              cue_agent_uid,
             });
           }
         }
@@ -1601,14 +1819,18 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       ) {
         dirty = true;
         if msg.content.trim().is_empty() {
-          msg.error.get_or_insert_with(|| "Generation was not completed before the app last exited".to_string());
+          msg.error.get_or_insert_with(|| {
+            "Generation was not completed before the app last exited".to_string()
+          });
           msg.status = GroupReplyStatus::Error;
         } else {
           msg.status = GroupReplyStatus::Done;
         }
       } else if msg.status == GroupReplyStatus::WaitingApproval && msg.pending_approval.is_none() {
         dirty = true;
-        msg.error.get_or_insert_with(|| "The previous authorization request was incomplete".to_string());
+        msg
+          .error
+          .get_or_insert_with(|| "The previous authorization request was incomplete".to_string());
         msg.status = GroupReplyStatus::Error;
       }
     }
@@ -1625,7 +1847,9 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         ) {
           dirty = true;
           if msg.content.trim().is_empty() {
-            msg.error.get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
+            msg
+              .error
+              .get_or_insert_with(|| "Generation was incomplete when the app last exited".to_string());
             msg.status = GroupReplyStatus::Error;
           } else {
             msg.status = GroupReplyStatus::Done;
@@ -1671,17 +1895,17 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
 
 pub fn save_store_atomic(path: &Path, store: &AccountsStoreFile) -> Result<(), String> {
   if let Some(parent) = path.parent() {
-    fs::create_dir_all(parent).map_err(|e| format!("Failed to create configuration directory: {e}"))?;
+    fs::create_dir_all(parent)
+      .map_err(|e| format!("Failed to create configuration directory: {e}"))?;
   }
-  let bytes = serde_json::to_vec_pretty(store).map_err(|e| format!("Failed to serialize configuration: {e}"))?;
-  let tmp_name = format!(
-    ".accounts.json.tmp.{}",
-    Uuid::new_v4().simple()
-  );
+  let bytes = serde_json::to_vec_pretty(store)
+    .map_err(|e| format!("Failed to serialize configuration: {e}"))?;
+  let tmp_name = format!(".accounts.json.tmp.{}", Uuid::new_v4().simple());
   let tmp_path = path.with_file_name(tmp_name);
 
   {
-    let mut file = File::create(&tmp_path).map_err(|e| format!("Failed to create temporary configuration file: {e}"))?;
+    let mut file = File::create(&tmp_path)
+      .map_err(|e| format!("Failed to create temporary configuration file: {e}"))?;
     file
       .write_all(&bytes)
       .map_err(|e| format!("Failed to write temporary configuration file: {e}"))?;
@@ -1711,7 +1935,9 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
       return LoadedAccountsStore {
         store: AccountsStoreFile::default(),
         conflicts: Vec::new(),
-        startup_notice: Some(format!("Failed to read accounts.json; returned to the management page: {err}")),
+        startup_notice: Some(format!(
+          "Failed to read accounts.json; returned to the management page: {err}"
+        )),
       };
     }
   };
@@ -1722,7 +1948,10 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
       return LoadedAccountsStore {
         store: AccountsStoreFile::default(),
         conflicts: Vec::new(),
-        startup_notice: Some("Local accounts.json configuration is corrupt; returned to the management page".to_string()),
+        startup_notice: Some(
+          "Local accounts.json configuration is corrupt; returned to the management page"
+            .to_string(),
+        ),
       };
     }
   };
@@ -1733,7 +1962,9 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
       return LoadedAccountsStore {
         store: AccountsStoreFile::default(),
         conflicts: Vec::new(),
-        startup_notice: Some(format!("Failed to parse accounts.json ({reason}); returned to the management page")),
+        startup_notice: Some(format!(
+          "Failed to parse accounts.json ({reason}); returned to the management page"
+        )),
       };
     }
   };
@@ -1753,7 +1984,9 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
       return LoadedAccountsStore {
         store,
         conflicts: Vec::new(),
-        startup_notice: Some(format!("Failed to atomically migrate and save the legacy Muse configuration: {err}")),
+        startup_notice: Some(format!(
+          "Failed to atomically migrate and save the legacy Muse configuration: {err}"
+        )),
       };
     }
   }
@@ -1767,9 +2000,7 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
 
 #[cfg(test)]
 mod tests {
-  use super::{
-    detect_conflicts, load_or_migrate_store, migrate_from_value, save_store_atomic,
-  };
+  use super::{detect_conflicts, load_or_migrate_store, migrate_from_value, save_store_atomic};
   use serde_json::json;
 
   #[test]
@@ -1811,10 +2042,22 @@ mod tests {
 
     let (store, _) = migrate_from_value(raw).expect("migrate should tolerate malformed proxyUrl");
     assert_eq!(store.accounts.len(), 4);
-    assert_eq!(store.accounts[0].proxy_url.as_deref(), Some("http://127.0.0.1:7890"));
-    assert_eq!(store.accounts[1].proxy_url.as_deref(), Some("http://127.0.0.1:8888"));
-    assert_eq!(store.accounts[0].custom_url.as_deref(), Some("https://custom.example/path"));
-    assert_eq!(store.accounts[1].custom_url.as_deref(), Some("https://sub.example.com/"));
+    assert_eq!(
+      store.accounts[0].proxy_url.as_deref(),
+      Some("http://127.0.0.1:7890")
+    );
+    assert_eq!(
+      store.accounts[1].proxy_url.as_deref(),
+      Some("http://127.0.0.1:8888")
+    );
+    assert_eq!(
+      store.accounts[0].custom_url.as_deref(),
+      Some("https://custom.example/path")
+    );
+    assert_eq!(
+      store.accounts[1].custom_url.as_deref(),
+      Some("https://sub.example.com/")
+    );
     assert_eq!(store.accounts[2].proxy_url, None);
     assert_eq!(store.accounts[3].proxy_url, None);
     assert_eq!(store.accounts[2].custom_url, None);
@@ -1861,12 +2104,16 @@ mod tests {
       ]
     });
 
-    let (store, dirty) = migrate_from_value(raw).expect("custom provider store should migrate cleanly");
+    let (store, dirty) =
+      migrate_from_value(raw).expect("custom provider store should migrate cleanly");
     assert!(dirty);
     assert_eq!(store.custom_providers.len(), 1);
     assert_eq!(store.custom_providers[0].id, "custom-abcd1234");
     assert_eq!(
-      store.last_committed.as_ref().map(|k| k.provider_id.as_str()),
+      store
+        .last_committed
+        .as_ref()
+        .map(|k| k.provider_id.as_str()),
       Some("custom-abcd1234")
     );
     assert_eq!(store.accounts.len(), 2);
@@ -1892,11 +2139,11 @@ mod tests {
         {
           "accountUuid": "00000000-0000-4000-8000-000000000077",
           "activeTopicId": "t-cur",
-          "activeTopicTitle": "当前话题",
+          "activeTopicTitle": "Current topic",
           "archivedTopics": [
             {
               "id": "t-1",
-              "title": "旧话题",
+              "title": "Old topic",
               "updatedAtMs": 1700000000000u64,
               "messages": [
                 {
@@ -1916,8 +2163,8 @@ mod tests {
         {
           "id": "p1",
           "shortcut": "tldr",
-          "title": "一句话总结",
-          "content": "请总结："
+          "title": "One-sentence summary",
+          "content": "Please summarize:"
         }
       ],
       "settings": {
@@ -1932,7 +2179,10 @@ mod tests {
       }
     });
     let (store, _) = migrate_from_value(raw).expect("migrate topics/templates/webdav");
-    assert_eq!(store.cue_direct_chats[0].active_topic_id.as_deref(), Some("t-cur"));
+    assert_eq!(
+      store.cue_direct_chats[0].active_topic_id.as_deref(),
+      Some("t-cur")
+    );
     assert_eq!(store.cue_direct_chats[0].archived_topics.len(), 1);
     assert_eq!(store.prompt_templates.len(), 1);
     assert_eq!(store.prompt_templates[0].shortcut, "tldr");
@@ -1976,7 +2226,10 @@ mod tests {
 
     let (store, _) = migrate_from_value(raw).expect("migrate cookie expiry should succeed");
     assert_eq!(store.accounts.len(), 3);
-    assert_eq!(store.accounts[0].cookie_expires_at_ms, Some(1_800_000_000_000));
+    assert_eq!(
+      store.accounts[0].cookie_expires_at_ms,
+      Some(1_800_000_000_000)
+    );
     assert!(!store.accounts[0].cookie_session_only);
     assert_eq!(store.accounts[1].cookie_expires_at_ms, None);
     assert!(store.accounts[1].cookie_session_only);
@@ -2001,30 +2254,30 @@ mod tests {
       "groupChats": [
         {
           "id": "g1",
-          "name": "研究群",
+          "name": "Research Group",
           "members": [
             { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000031" },
             { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000031" },
             { "providerId": "hark", "uuid": "00000000-0000-4000-8000-000000000099" }
           ],
-          "sharedContext": "  使用简体中文回答  ",
+          "sharedContext": "  Respond in Simplified Chinese  ",
           "sharedSkills": [
             {
               "id": "sk1",
-              "name": "严谨校验",
-              "description": "检查边界条件",
-              "content": "给出结论前说明前置条件",
+              "name": "Rigorous Validation",
+              "description": "Check edge cases",
+              "content": "State assumptions before presenting conclusions",
               "enabled": true
             }
           ],
           "memberRoles": [
             {
               "member": { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000031" },
-              "role": "主架构师"
+              "role": "Lead Architect"
             },
             {
               "member": { "providerId": "hark", "uuid": "00000000-0000-4000-8000-000000000099" },
-              "role": "已移除成员角色"
+              "role": "Removed member role"
             }
           ],
           "messages": [
@@ -2060,11 +2313,11 @@ mod tests {
     let g = &store.group_chats[0];
     assert_eq!(g.members.len(), 1);
     assert_eq!(g.members[0].uuid, "00000000-0000-4000-8000-000000000031");
-    assert_eq!(g.shared_context, "使用简体中文回答");
+    assert_eq!(g.shared_context, "Respond in Simplified Chinese");
     assert_eq!(g.shared_skills.len(), 1);
-    assert_eq!(g.shared_skills[0].name, "严谨校验");
+    assert_eq!(g.shared_skills[0].name, "Rigorous Validation");
     assert_eq!(g.member_roles.len(), 1);
-    assert_eq!(g.member_roles[0].role, "主架构师");
+    assert_eq!(g.member_roles[0].role, "Lead Architect");
     assert_eq!(g.messages.len(), 3);
     assert_eq!(g.messages[0].status, GroupReplyStatus::Done);
     assert_eq!(g.messages[1].status, GroupReplyStatus::Error);
@@ -2112,7 +2365,7 @@ mod tests {
       "groupChats": [
         {
           "id": "g_hybrid",
-          "name": "混合协同群",
+          "name": "Hybrid Collaboration Group",
           "members": [
             { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000041" },
             { "providerId": "api", "uuid": "00000000-0000-4000-8000-000000000051" },
@@ -2138,7 +2391,7 @@ mod tests {
               "sender": { "providerId": "api", "uuid": "00000000-0000-4000-8000-000000000051" },
               "senderName": "DeepSeek-R",
               "content": "review ok",
-              "stageLabel": "交叉评审",
+              "stageLabel": "Cross-review",
               "hopDepth": 1
             }
           ]
@@ -2157,15 +2410,21 @@ mod tests {
     assert_eq!(g.workflow_mode, GroupWorkflowMode::Review);
     assert_eq!(g.max_relay_hops, 3);
     assert_eq!(g.thread_bindings.len(), 1);
-    assert_eq!(g.thread_bindings[0].thread_url, "https://muse.ai/c/thread-123");
-    assert_eq!(g.messages[0].stage_label.as_deref(), Some("交叉评审"));
+    assert_eq!(
+      g.thread_bindings[0].thread_url,
+      "https://muse.ai/c/thread-123"
+    );
+    assert_eq!(g.messages[0].stage_label.as_deref(), Some("Cross-review"));
     assert_eq!(g.messages[0].hop_depth, 1);
 
     let reserialized = serde_json::to_value(&store).expect("serialize store");
     let (roundtrip, dirty2) = migrate_from_value(reserialized).expect("roundtrip migrate");
     assert!(!dirty2);
     assert_eq!(roundtrip.external_agents, store.external_agents);
-    assert_eq!(roundtrip.group_chats[0].workflow_mode, GroupWorkflowMode::Review);
+    assert_eq!(
+      roundtrip.group_chats[0].workflow_mode,
+      GroupWorkflowMode::Review
+    );
     assert_eq!(roundtrip.group_chats[0].thread_bindings, g.thread_bindings);
     assert!(!roundtrip.settings.auto_approve);
 
@@ -2174,7 +2433,8 @@ mod tests {
       "accounts": [],
       "settings": { "minimizeToTray": false, "autoApprove": true }
     });
-    let (migrated_auto, _) = migrate_from_value(with_auto).expect("migrate settings with autoApprove");
+    let (migrated_auto, _) =
+      migrate_from_value(with_auto).expect("migrate settings with autoApprove");
     assert!(!migrated_auto.settings.minimize_to_tray);
     assert!(migrated_auto.settings.auto_approve);
   }
@@ -2234,5 +2494,82 @@ mod tests {
       store.cue_direct_chats[1].provider_id,
       Some(crate::providers::ProviderId::parse_stored("hark").unwrap())
     );
+  }
+
+  #[test]
+  fn migrate_notification_settings_defaults_and_preserves_overrides() {
+    let legacy = json!({
+      "version": 2,
+      "accounts": [],
+      "settings": { "minimizeToTray": true }
+    });
+    let (migrated, _) = migrate_from_value(legacy).expect("migrate legacy settings");
+    assert!(migrated.settings.reply_notification_enabled);
+    assert_eq!(migrated.settings.ui_zoom_percent, 100);
+    assert!(migrated.settings.reply_sound_enabled);
+    assert_eq!(migrated.settings.reply_sound_preset, "crystal");
+    assert_eq!(migrated.settings.reply_sound_volume, 85);
+    assert!(migrated.settings.reply_sound_custom_name.is_none());
+    assert!(migrated.settings.reply_sound_custom_data_url.is_none());
+    assert!(!migrated.settings.notify_only_when_background);
+
+    let custom = json!({
+      "version": 2,
+      "accounts": [],
+      "settings": {
+        "uiZoomPercent": 85,
+        "replyNotificationEnabled": false,
+        "replySoundEnabled": false,
+        "replySoundPreset": "marimba",
+        "replySoundVolume": 95,
+        "replySoundCustomName": "ding.wav",
+        "replySoundCustomDataUrl": "data:audio/wav;base64,AAAA",
+        "notifyOnlyWhenBackground": true
+      }
+    });
+    let (migrated_custom, _) =
+      migrate_from_value(custom).expect("migrate custom notification settings");
+    assert!(!migrated_custom.settings.reply_notification_enabled);
+    assert_eq!(migrated_custom.settings.ui_zoom_percent, 85);
+    assert!(!migrated_custom.settings.reply_sound_enabled);
+    assert_eq!(migrated_custom.settings.reply_sound_preset, "marimba");
+    assert_eq!(migrated_custom.settings.reply_sound_volume, 95);
+    assert_eq!(
+      migrated_custom.settings.reply_sound_custom_name.as_deref(),
+      Some("ding.wav")
+    );
+    assert_eq!(
+      migrated_custom
+        .settings
+        .reply_sound_custom_data_url
+        .as_deref(),
+      Some("data:audio/wav;base64,AAAA")
+    );
+    assert!(migrated_custom.settings.notify_only_when_background);
+
+    let invalid_preset = json!({
+      "version": 2,
+      "accounts": [],
+      "settings": {
+        "replySoundPreset": "unknown-tone"
+      }
+    });
+    let (migrated_invalid, _) = migrate_from_value(invalid_preset).expect("migrate invalid preset");
+    assert_eq!(migrated_invalid.settings.reply_sound_preset, "crystal");
+
+    let zoom_clamp = json!({
+      "version": 2,
+      "accounts": [],
+      "settings": { "uiZoomPercent": 40 }
+    });
+    let (migrated_low, _) = migrate_from_value(zoom_clamp).expect("migrate low zoom");
+    assert_eq!(migrated_low.settings.ui_zoom_percent, 70);
+    let zoom_high = json!({
+      "version": 2,
+      "accounts": [],
+      "settings": { "uiZoomPercent": 220 }
+    });
+    let (migrated_high, _) = migrate_from_value(zoom_high).expect("migrate high zoom");
+    assert_eq!(migrated_high.settings.ui_zoom_percent, 150);
   }
 }

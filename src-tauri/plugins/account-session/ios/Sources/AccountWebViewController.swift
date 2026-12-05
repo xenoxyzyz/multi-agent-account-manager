@@ -587,7 +587,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
           }
           AccountSessionCoordinator.shared.emitExternalAuthUnavailable(
             spec: self.currentSpec,
-            reason: "Google 安全策略禁止内置页授权，请改用邮箱/验证码登录，或在电脑端登录后同步登录态",
+            reason: "Google security policy blocks in-app authorization. Sign in with email or a verification code, or sign in on a computer and then sync the session.",
             url: nil
           )
         }
@@ -997,7 +997,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     const isMetaCenter = host === 'accountscenter.meta.com';
     const isPrimary = host === 'muse.ai' || host.endsWith('.muse.ai') || host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im');
     const isExtLogin = host === 'meta.com' || host.endsWith('.meta.com') || host === 'facebook.com' || host.endsWith('.facebook.com') || host === 'appleid.apple.com';
-    const loginInputs = document.querySelectorAll('input[type="email"], input[type="password"], input[type="tel"], input[autocomplete="one-time-code"], input[autocomplete*="email" i], input[inputmode="email"], input[inputmode="numeric"], input[name*="email" i], input[name*="phone" i], input[name*="code" i], input[name*="otp" i], input[id*="email" i], input[id*="code" i], input[id*="otp" i], input[maxlength="1"], input[maxlength="6"], input[placeholder*="邮箱"], input[placeholder*="手机"], input[placeholder*="验证码"], input[placeholder*="email" i], input[placeholder*="phone" i], input[placeholder*="code" i], input[aria-label*="邮箱"], input[aria-label*="验证码"], input[aria-label*="email" i], input[aria-label*="code" i]');
+    const loginInputs = document.querySelectorAll('input[type="email"], input[type="password"], input[type="tel"], input[autocomplete="one-time-code"], input[autocomplete*="email" i], input[inputmode="email"], input[inputmode="numeric"], input[name*="email" i], input[name*="phone" i], input[name*="code" i], input[name*="otp" i], input[id*="email" i], input[id*="code" i], input[id*="otp" i], input[maxlength="1"], input[maxlength="6"], input[placeholder*="\u90ae\u7bb1"], input[placeholder*="\u624b\u673a"], input[placeholder*="\u9a8c\u8bc1\u7801"], input[placeholder*="email" i], input[placeholder*="phone" i], input[placeholder*="code" i], input[aria-label*="\u90ae\u7bb1"], input[aria-label*="\u9a8c\u8bc1\u7801"], input[aria-label*="email" i], input[aria-label*="code" i]');
     const hasLoginInput = Array.from(loginInputs).some((i) => !i.disabled && !i.readOnly && i.getBoundingClientRect().width > 20);
     const activeEl = document.activeElement;
     const hasFocusedInput = Boolean(activeEl && activeEl.tagName === 'INPUT' && !activeEl.disabled && !activeEl.readOnly);
@@ -1028,7 +1028,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
         return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
       }
     }
-    if (/^\/(login|signin|signup|auth|sso|verify-phone)(?:\/|$)/.test(path) || (!hasComposer && (hasLoginInput || hasFocusedInput)) || (!hasComposer && /登录或创建账户|登录\s*Muse|Log in to Muse|使用其他账户|Use another account|Log in or sign up|Sign in to|登录以继续|通过\s*Google\s*继续|Continue with Google|通过\s*Apple\s*继续|Continue with Apple|Continue with email|使用邮箱继续|输入验证码|验证码|verification code|enter the code|Enter code|check your email|检查你的邮箱|手机号或邮箱/i.test(bodyText))) {
+    if (/^\/(login|signin|signup|auth|sso|verify-phone)(?:\/|$)/.test(path) || (!hasComposer && (hasLoginInput || hasFocusedInput)) || (!hasComposer && /\u767b\u5f55\u6216\u521b\u5efa\u8d26\u6237|\u767b\u5f55\\s*Muse|Log in to Muse|\u4f7f\u7528\u5176\u4ed6\u8d26\u6237|Use another account|Log in or sign up|Sign in to|\u767b\u5f55\u4ee5\u7ee7\u7eed|\u901a\u8fc7\\s*Google\\s*\u7ee7\u7eed|Continue with Google|\u901a\u8fc7\\s*Apple\\s*\u7ee7\u7eed|Continue with Apple|Continue with email|\u4f7f\u7528\u90ae\u7bb1\u7ee7\u7eed|\u8f93\u5165\u9a8c\u8bc1\u7801|\u9a8c\u8bc1\u7801|verification code|enter the code|Enter code|check your email|\u68c0\u67e5\u4f60\u7684\u90ae\u7bb1|\u624b\u673a\u53f7\u6216\u90ae\u7bb1/i.test(bodyText))) {
       return JSON.stringify({ auth: false, loggedOut: true, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
     }
     if (!hasComposer && window.__maamAuthCheck && window.__maamAuthCheck.status === 'invalid') {

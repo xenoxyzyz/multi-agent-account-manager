@@ -2615,7 +2615,7 @@ fn ensure_cue_callback_scheme_registered(app_data_dir: &Path) -> Result<(), Stri
 
   let relay_dir = app_data_dir.join("cue-relay");
   let _ = std::fs::create_dir_all(&relay_dir);
-  let relay_app = relay_dir.join("叠号.app");
+  let relay_app = relay_dir.join("Account Manager.app");
   let plist_path = relay_app.join("Contents/Info.plist");
   let marker_path = relay_app.join("Contents/Resources/relay-version");
   if relay_app.exists()
@@ -3012,13 +3012,14 @@ pub async fn authenticate_macos_web_session(
 }
 
 #[cfg(windows)]
-pub fn lock_windows_manager_webview_zoom(webview: &tauri::Webview) {
-  let _ = webview.with_webview(|pwv| unsafe {
+pub fn lock_windows_manager_webview_zoom(webview: &tauri::Webview, initial_zoom: f64) {
+  let clamped_zoom = initial_zoom.clamp(0.7, 1.5);
+  let _ = webview.with_webview(move |pwv| unsafe {
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings5;
     use windows::core::Interface;
 
     let controller = pwv.controller();
-    let _ = controller.SetZoomFactor(1.0);
+    let _ = controller.SetZoomFactor(clamped_zoom);
     if let Ok(core) = controller.CoreWebView2() {
       if let Ok(settings) = core.Settings() {
         let _ = settings.SetIsZoomControlEnabled(false);
@@ -3117,11 +3118,11 @@ pub fn new_reqwest_client_builder() -> reqwest::ClientBuilder {
 
 fn classify_proxy_probe_status(code: u16) -> Result<(), String> {
   match code {
-    407 => Err("代理鉴权失败 (HTTP 407)".to_string()),
-    451 => Err("地区受限不可用 (HTTP 451)".to_string()),
-    403 => Err("被目标站拦截或地区封锁 (HTTP 403)".to_string()),
-    429 => Err("出口 IP 被限流 (HTTP 429)".to_string()),
-    500..=599 => Err(format!("上游或目标站异常 (HTTP {code})")),
+    407 => Err("Proxy authentication failed (HTTP 407)".to_string()),
+    451 => Err("Unavailable due to regional restrictions (HTTP 451)".to_string()),
+    403 => Err("Blocked by the destination or due to regional restrictions (HTTP 403)".to_string()),
+    429 => Err("Egress IP rate limited (HTTP 429)".to_string()),
+    500..=599 => Err(format!("Upstream or destination error (HTTP {code})")),
     _ => Ok(()),
   }
 }
@@ -3129,11 +3130,11 @@ fn classify_proxy_probe_status(code: u16) -> Result<(), String> {
 pub async fn test_account_proxy(target_url: &str, raw_proxy: &str) -> Result<ProxyTestResult, String> {
   let proxy_opt = parse_account_proxy(raw_proxy)?;
   let parsed_target = url::Url::parse(target_url.trim())
-    .map_err(|_| "目标服务入口地址无效".to_string())?;
+    .map_err(|_| "Invalid destination service URL".to_string())?;
   let target_host = parsed_target
     .host_str()
     .filter(|h| !h.is_empty())
-    .ok_or_else(|| "目标服务缺少主机名".to_string())?
+    .ok_or_else(|| "Destination service URL is missing a hostname".to_string())?
     .to_string();
   let used_proxy = proxy_opt.is_some();
 
@@ -3147,13 +3148,13 @@ pub async fn test_account_proxy(target_url: &str, raw_proxy: &str) -> Result<Pro
   if let Some(ref proxy_url) = proxy_opt {
     let effective = crate::proxy_bridge::resolve_local_http_proxy(proxy_url)?;
     let proxy = reqwest::Proxy::all(effective.as_str())
-      .map_err(|e| format!("构造代理客户端失败: {e}"))?;
+      .map_err(|e| format!("Failed to build proxy client: {e}"))?;
     builder = builder.proxy(proxy);
   }
 
   let client = builder
     .build()
-    .map_err(|e| format!("初始化测速客户端失败: {e}"))?;
+    .map_err(|e| format!("Failed to initialize speed-test client: {e}"))?;
 
   let send_probe = |use_get: bool| {
     if use_get {
@@ -3212,22 +3213,22 @@ where
   F: Fn(bool) -> Fut,
   Fut: std::future::Future<Output = Result<reqwest::Response, reqwest::Error>>,
 {
-  let prefix = if used_proxy { "代理连通" } else { "系统网络连通" };
-  let err_prefix = if used_proxy { "代理不可用" } else { "连接失败" };
+  let prefix = if used_proxy { "Proxy connected" } else { "System network connected" };
+  let err_prefix = if used_proxy { "Proxy unavailable" } else { "Connection failed" };
 
   let resp = match cold_res {
     Ok(r) => r,
     Err(err) => {
       let reason = if err.is_timeout() {
-        "连接超时".to_string()
+        "Connection timed out".to_string()
       } else if err.is_connect() {
         if used_proxy {
-          "无法连接到代理或代理握手失败".to_string()
+          "Unable to connect to proxy or proxy handshake failed".to_string()
         } else {
-          "无法连接到目标服务器".to_string()
+          "Unable to connect to destination server".to_string()
         }
       } else {
-        format!("请求失败: {err}")
+        format!("request failed: {err}")
       };
       return Ok(ProxyTestResult {
         ok: false,
@@ -3235,7 +3236,7 @@ where
         status_code: None,
         target_host,
         used_proxy,
-        message: format!("{err_prefix}（{reason}，耗时 {cold_ms} ms）"),
+        message: format!("{err_prefix}（{reason}，elapsed {cold_ms} ms）"),
         exit_ip: None,
         exit_location: None,
         route_label: None,
@@ -3264,7 +3265,7 @@ where
       status_code: Some(code),
       target_host,
       used_proxy,
-      message: format!("{err_prefix} · {reason}（耗时 {cold_ms} ms）"),
+      message: format!("{err_prefix} · {reason}（elapsed {cold_ms} ms）"),
       exit_ip: None,
       exit_location: None,
       route_label: None,
@@ -3291,7 +3292,7 @@ where
         target_host: target_host.clone(),
         used_proxy,
         message: format!(
-          "{prefix} · {target_host} · 延迟 {latency_ms}ms（首连 {cold_ms}ms · HTTP {warm_code}）"
+          "{prefix} · {target_host} · latency {latency_ms}ms（first connection {cold_ms}ms · HTTP {warm_code}）"
         ),
         exit_ip: None,
         exit_location: None,
@@ -3307,7 +3308,7 @@ where
     status_code: Some(code),
     target_host: target_host.clone(),
     used_proxy,
-    message: format!("{prefix} · {target_host} · 首连 {latency_ms}ms (HTTP {code})"),
+    message: format!("{prefix} · {target_host} · first connection {latency_ms}ms (HTTP {code})"),
     exit_ip: None,
     exit_location: None,
     route_label: None,
@@ -3322,8 +3323,8 @@ async fn probe_generate_204(
   url: &str,
   used_proxy: bool,
 ) -> (ProxyTestResult, bool) {
-  let prefix = if used_proxy { "代理连通" } else { "系统网络连通" };
-  let err_prefix = if used_proxy { "代理不可用" } else { "连接失败" };
+  let prefix = if used_proxy { "Proxy connected" } else { "System network connected" };
+  let err_prefix = if used_proxy { "Proxy unavailable" } else { "Connection failed" };
   let target_host = url::Url::parse(url)
     .ok()
     .and_then(|u| u.host_str().map(str::to_string))
@@ -3337,15 +3338,15 @@ async fn probe_generate_204(
     Ok(r) => r,
     Err(err) => {
       let reason = if err.is_timeout() {
-        "连接超时".to_string()
+        "Connection timed out".to_string()
       } else if err.is_connect() {
         if used_proxy {
-          "无法连接到代理或代理握手失败".to_string()
+          "Unable to connect to proxy or proxy handshake failed".to_string()
         } else {
-          "无法连接到测速服务器".to_string()
+          "Unable to connect to speed-test server".to_string()
         }
       } else {
-        format!("请求失败: {err}")
+        format!("request failed: {err}")
       };
       return (
         ProxyTestResult {
@@ -3354,7 +3355,7 @@ async fn probe_generate_204(
           status_code: None,
           target_host,
           used_proxy,
-          message: format!("{err_prefix}（{reason}，耗时 {cold_ms} ms）"),
+          message: format!("{err_prefix}（{reason}，elapsed {cold_ms} ms）"),
           exit_ip: None,
           exit_location: None,
           route_label: None,
@@ -3375,7 +3376,7 @@ async fn probe_generate_204(
         status_code: Some(code),
         target_host,
         used_proxy,
-        message: format!("{err_prefix} · {reason}（耗时 {cold_ms} ms）"),
+        message: format!("{err_prefix} · {reason}（elapsed {cold_ms} ms）"),
         exit_ip: None,
         exit_location: None,
         route_label: None,
@@ -3400,7 +3401,7 @@ async fn probe_generate_204(
           status_code: Some(warm_code),
           target_host,
           used_proxy,
-          message: format!("{prefix} · 延迟 {latency_ms}ms（首连 {cold_ms}ms）"),
+          message: format!("{prefix} · latency {latency_ms}ms（first connection {cold_ms}ms）"),
           exit_ip: None,
           exit_location: None,
           route_label: None,
@@ -3418,7 +3419,7 @@ async fn probe_generate_204(
       status_code: Some(code),
       target_host,
       used_proxy,
-      message: format!("{prefix} · 首连 {latency_ms}ms (HTTP {code})"),
+      message: format!("{prefix} · first connection {latency_ms}ms (HTTP {code})"),
       exit_ip: None,
       exit_location: None,
       route_label: None,
@@ -3441,13 +3442,13 @@ pub async fn test_proxy_node_latency(raw_proxy: &str) -> Result<ProxyTestResult,
   if let Some(ref proxy_url) = proxy_opt {
     let effective = crate::proxy_bridge::resolve_local_http_proxy(proxy_url)?;
     let proxy = reqwest::Proxy::all(effective.as_str())
-      .map_err(|e| format!("构造代理客户端失败: {e}"))?;
+      .map_err(|e| format!("Failed to build proxy client: {e}"))?;
     builder = builder.proxy(proxy);
   }
 
   let client = builder
     .build()
-    .map_err(|e| format!("初始化测速客户端失败: {e}"))?;
+    .map_err(|e| format!("Failed to initialize speed-test client: {e}"))?;
 
   let (primary_res, should_fallback) =
     probe_generate_204(&client, PROXY_LATENCY_PROBE_PRIMARY, used_proxy).await;
@@ -3553,7 +3554,7 @@ mod tests {
     let formatted_tpl = format_account_proxy(&resin_tpl);
     assert_eq!(formatted_tpl, "http://{account}:tok@127.0.0.1:2260");
     assert_eq!(
-      resolve_proxy_url_template(&formatted_tpl, "muse", "550e8400-e29b-41d4-a716-446655440000", Some("主力号 A")),
+      resolve_proxy_url_template(&formatted_tpl, "muse", "550e8400-e29b-41d4-a716-446655440000", Some("Primary account A")),
       "http://muse.550e8400:tok@127.0.0.1:2260"
     );
     assert_eq!(

@@ -23,6 +23,14 @@ impl ProviderId {
     Self("telegram".to_string())
   }
 
+  pub fn outlook() -> Self {
+    Self("outlook".to_string())
+  }
+
+  pub fn dot() -> Self {
+    Self("dot".to_string())
+  }
+
   pub fn api() -> Self {
     Self("api".to_string())
   }
@@ -51,6 +59,14 @@ impl ProviderId {
     self.0 == "telegram"
   }
 
+  pub fn is_outlook(&self) -> bool {
+    self.0 == "outlook"
+  }
+
+  pub fn is_dot(&self) -> bool {
+    self.0 == "dot"
+  }
+
   pub fn is_api(&self) -> bool {
     self.0 == "api"
   }
@@ -65,7 +81,12 @@ impl ProviderId {
   }
 
   pub fn is_builtin(&self) -> bool {
-    self.is_muse() || self.is_cue() || self.is_twitter() || self.is_telegram()
+    self.is_muse()
+      || self.is_cue()
+      || self.is_dot()
+      || self.is_twitter()
+      || self.is_telegram()
+      || self.is_outlook()
   }
 
   pub fn is_custom(&self) -> bool {
@@ -76,10 +97,12 @@ impl ProviderId {
     let clean = value.trim().to_ascii_lowercase();
     if clean == "muse"
       || clean == "cue"
+      || clean == "dot"
       || clean == "api"
       || clean == "cli"
       || clean == "twitter"
       || clean == "telegram"
+      || clean == "outlook"
     {
       Some(Self(clean))
     } else if let Some(suffix) = clean.strip_prefix("custom-") {
@@ -110,7 +133,6 @@ impl ProviderId {
   pub(crate) fn is_retired_legacy(&self) -> bool {
     self.0 == "hark" || self.0 == "xiaodou"
   }
-
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -247,6 +269,76 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         "telegram-cdn.org".to_string(),
       ],
     },
+    ProviderSpec {
+      info: ProviderInfo {
+        id: ProviderId::outlook(),
+        name: "Microsoft Outlook".to_string(),
+        short_name: "Outlook".to_string(),
+        enabled: true,
+        status_text: "Enabled".to_string(),
+        entry_url: "https://outlook.live.com/mail/".to_string(),
+        homepage_url: "https://outlook.live.com/mail/".to_string(),
+        callback_origins: vec![
+          "https://outlook.live.com".to_string(),
+          "https://outlook.office.com".to_string(),
+        ],
+        verified_methods: Vec::new(),
+        is_custom: false,
+      },
+      allowed_hosts: vec![
+        "outlook.live.com".to_string(),
+        "outlook.office.com".to_string(),
+        "outlook.office365.com".to_string(),
+        "outlook.com".to_string(),
+        "live.com".to_string(),
+        "office.com".to_string(),
+        "office365.com".to_string(),
+        "office.net".to_string(),
+        "officeapps.live.com".to_string(),
+        "microsoft.com".to_string(),
+        "microsoftonline.com".to_string(),
+        "microsoftonline-p.com".to_string(),
+        "microsoftazuread-sso.com".to_string(),
+        "msauth.net".to_string(),
+        "msftauth.net".to_string(),
+        "msauthimages.net".to_string(),
+      ],
+    },
+    ProviderSpec {
+      info: ProviderInfo {
+        id: ProviderId::dot(),
+        name: "ChatGPT · Dot".to_string(),
+        short_name: "Dot".to_string(),
+        enabled: true,
+        status_text: "Enabled".to_string(),
+        entry_url: "https://chatgpt.com/dots".to_string(),
+        homepage_url: "https://chatgpt.com/dots".to_string(),
+        callback_origins: vec![
+          "https://chatgpt.com".to_string(),
+          "https://chat.openai.com".to_string(),
+        ],
+        verified_methods: vec![
+          "email".to_string(),
+          "google".to_string(),
+          "apple".to_string(),
+          "cookie".to_string(),
+        ],
+        is_custom: false,
+      },
+      allowed_hosts: vec![
+        "chatgpt.com".to_string(),
+        "chat.openai.com".to_string(),
+        "openai.com".to_string(),
+        "auth.openai.com".to_string(),
+        "auth0.openai.com".to_string(),
+        "codex-cloud-backend.chatgpt.com".to_string(),
+        "oaistatic.com".to_string(),
+        "oaiusercontent.com".to_string(),
+        "cdn.oaistatic.com".to_string(),
+        "appleid.apple.com".to_string(),
+        "idmsa.apple.com".to_string(),
+      ],
+    },
   ]
 }
 
@@ -291,7 +383,7 @@ pub fn sync_custom_providers(records: &[crate::storage::CustomProviderRecord]) {
           name: rec.name.trim().to_string(),
           short_name,
           enabled: true,
-          status_text: "自定义站点".to_string(),
+          status_text: "Custom site".to_string(),
           entry_url: parsed.to_string(),
           homepage_url: origin.clone(),
           callback_origins: vec![origin],
@@ -367,19 +459,23 @@ const EMBEDDED_WIDGET_HOSTS: &[&str] = &[
 ];
 
 fn is_embedded_widget_url(url: &Url, host: &str) -> bool {
-  if EMBEDDED_WIDGET_HOSTS.iter().any(|allowed| host_matches(host, allowed)) {
+  if EMBEDDED_WIDGET_HOSTS
+    .iter()
+    .any(|allowed| host_matches(host, allowed))
+  {
     return true;
   }
   (host.eq_ignore_ascii_case("www.google.com") || host.eq_ignore_ascii_case("google.com"))
     && url.path().starts_with("/recaptcha")
 }
 
-pub fn classify_top_level_url(spec: &ProviderSpec, url: &Url, allow_blank: bool) -> NavigationDecision {
+pub fn classify_top_level_url(
+  spec: &ProviderSpec,
+  url: &Url,
+  allow_blank: bool,
+) -> NavigationDecision {
   let raw = url.as_str();
-  if raw == "about:srcdoc"
-    || raw.starts_with("blob:https://")
-    || raw.starts_with("blob:null/")
-  {
+  if raw == "about:srcdoc" || raw.starts_with("blob:https://") || raw.starts_with("blob:null/") {
     return NavigationDecision::AllowBlank;
   }
   if allow_blank && raw == "about:blank" {
@@ -423,10 +519,11 @@ mod tests {
   use super::*;
 
   #[test]
-  fn twitter_and_telegram_are_builtin_isolated_web_providers() {
+  fn social_and_outlook_providers_are_builtin_isolated_web_providers() {
     for (id, entry, allowed_host) in [
       ("twitter", "https://x.com/", "api.x.com"),
       ("telegram", "https://web.telegram.org/", "web.telegram.org"),
+      ("outlook", "https://outlook.live.com/mail/", "login.live.com"),
     ] {
       let provider_id = ProviderId::parse(id).expect("provider ID should parse");
       assert!(provider_id.is_builtin());

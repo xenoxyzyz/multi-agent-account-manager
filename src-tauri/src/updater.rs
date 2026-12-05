@@ -974,13 +974,13 @@ struct RemoteCommunityConfig {
 
 fn fallback_community_qr() -> CommunityQrInfo {
   CommunityQrInfo {
-    title: "加入「叠号」AI交流群".to_string(),
-    subtitle: "问题反馈 · 许愿新 AI 平台适配 · 交流多账号玩法".to_string(),
+    title: "Join the Account Manager AI community".to_string(),
+    subtitle: "Report issues · Request new AI platform integrations · Discuss multi-account workflows".to_string(),
     qr_data_url: None,
     wechat_qr_data_url: None,
     wechat_id: "1134249277".to_string(),
     telegram_url: COMMUNITY_TELEGRAM_URL.to_string(),
-    group_tip: "可扫码加入 QQ 群（群号 1134249277）或微信群，也可直接加入 Telegram 群组。".to_string(),
+    group_tip: "Scan to join the QQ group (ID 1134249277) or WeChat group, or join the Telegram group directly.".to_string(),
     github_url: COMMUNITY_DISCUSSIONS_URL.to_string(),
     updated_at: None,
     source: "fallback".to_string(),
@@ -1049,9 +1049,9 @@ async fn load_remote_community_qr() -> Result<CommunityQrInfo, String> {
     .map(|v| v.trim().to_string())
     .filter(|v| !v.is_empty())
     .unwrap_or_else(|| COMMUNITY_QR_JSON_URL.to_string());
-  let parsed = Url::parse(&config_url).map_err(|_| "无效的交流群配置地址".to_string())?;
+  let parsed = Url::parse(&config_url).map_err(|_| "Invalid community configuration URL".to_string())?;
   if parsed.scheme() != "https" {
-    return Err("仅支持 HTTPS 远程配置".to_string());
+    return Err("Only HTTPS remote configuration is supported".to_string());
   }
 
   let client = build_http_client(&format!("multi-agent-account-manager/{}", env!("CARGO_PKG_VERSION")), 5)?;
@@ -1059,14 +1059,14 @@ async fn load_remote_community_qr() -> Result<CommunityQrInfo, String> {
     .get(parsed)
     .send()
     .await
-    .map_err(|e| format!("拉取交流群配置失败: {e}"))?;
+    .map_err(|e| format!("Failed to fetch community configuration: {e}"))?;
   if !resp.status().is_success() {
-    return Err(format!("拉取交流群配置返回 {}", resp.status()));
+    return Err(format!("Fetching community configuration returned {}", resp.status()));
   }
   let cfg = resp
     .json::<RemoteCommunityConfig>()
     .await
-    .map_err(|e| format!("解析交流群配置失败: {e}"))?;
+    .map_err(|e| format!("Failed to parse community configuration: {e}"))?;
 
   let mut info = fallback_community_qr();
   if let Some(v) = cfg.title.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {

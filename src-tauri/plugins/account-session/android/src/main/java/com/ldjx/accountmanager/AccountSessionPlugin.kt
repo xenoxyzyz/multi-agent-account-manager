@@ -503,7 +503,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 val uri = Uri.parse(args.url)
                 val scheme = uri.scheme?.lowercase() ?: ""
                 if (scheme != "http" && scheme != "https") {
-                    invoke.reject("仅允许打开 http/https 授权链接")
+                    invoke.reject("Only HTTP/HTTPS authorization links can be opened")
                     return@runOnUiThread
                 }
                 val customTabPkg = runCatching {
@@ -527,7 +527,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 }
                 invoke.resolve(JSObject())
             } catch (t: Throwable) {
-                invoke.reject(t.message ?: "无法打开授权弹窗")
+                invoke.reject(t.message ?: "Unable to open the authorization window")
             }
         }
     }

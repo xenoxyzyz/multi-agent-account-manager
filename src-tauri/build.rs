@@ -83,8 +83,17 @@ const APP_COMMANDS: &[&str] = &[
   "test_webdav_sync",
   "push_webdav_sync",
   "pull_webdav_sync",
+  "update_relay_proxy_settings",
+  "sync_cue_agents",
+  "select_cue_agent",
+  "save_cue_custom_role",
+  "delete_cue_custom_role",
+  "start_dot_browser_login",
+  "cancel_dot_browser_login",
+  "complete_dot_oauth_callback",
+  "logout_dot_account",
+  "set_ui_zoom",
 ];
-
 fn main() {
   let attributes = tauri_build::Attributes::new()
     .app_manifest(tauri_build::AppManifest::new().commands(APP_COMMANDS));

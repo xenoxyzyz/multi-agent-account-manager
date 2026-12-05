@@ -759,7 +759,7 @@ class AccountWebActivity : AppCompatActivity() {
                 if (document.readyState === 'loading') {
                   return makeLoading();
                 }
-                const loginInputs = document.querySelectorAll('input[type="email"], input[type="password"], input[autocomplete="one-time-code"], input[placeholder*="邮箱"], input[placeholder*="手机"], input[placeholder*="email" i], input[placeholder*="phone" i]');
+                const loginInputs = document.querySelectorAll('input[type="email"], input[type="password"], input[autocomplete="one-time-code"], input[placeholder*="\u90ae\u7bb1"], input[placeholder*="\u624b\u673a"], input[placeholder*="email" i], input[placeholder*="phone" i]');
                 const hasVisibleLoginInput = () => {
                   for (const inp of loginInputs) {
                     if (inp.disabled || inp.readOnly) continue;
@@ -799,7 +799,7 @@ class AccountWebActivity : AppCompatActivity() {
                 const bodyText = (document.body && document.body.innerText) || '';
                 const isDomLoginSuspected =
                   (!hasChatComposer && !/^\/(settings|profile|account)\b/.test(path) && hasVisibleLoginInput()) ||
-                  (!hasChatComposer && /登录或创建账户|Log in or sign up|Sign in to|登录以继续|通过 Google 继续|Continue with Google|通过 Apple 继续|Continue with Apple/i.test(bodyText));
+                  (!hasChatComposer && /\u767b\u5f55\u6216\u521b\u5efa\u8d26\u6237|Log in or sign up|Sign in to|\u767b\u5f55\u4ee5\u7ee7\u7eed|\u901a\u8fc7 Google \u7ee7\u7eed|Continue with Google|\u901a\u8fc7 Apple \u7ee7\u7eed|Continue with Apple/i.test(bodyText));
                 if (isDomLoginSuspected) {
                   if (host === 'muse.ai' || host.endsWith('.muse.ai')) {
                     const mState = window.__maamMuseAuth || (window.__maamMuseAuth = { status: 'unknown', checkedAt: 0, inflight: false });

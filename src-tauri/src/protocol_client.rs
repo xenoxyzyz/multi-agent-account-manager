@@ -6,7 +6,8 @@ use std::time::Duration;
 
 pub const CHROME_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
 
-static PROTOCOL_CLIENT_CACHE: OnceLock<Mutex<HashMap<(String, u64), reqwest::Client>>> = OnceLock::new();
+static PROTOCOL_CLIENT_CACHE: OnceLock<Mutex<HashMap<(String, u64), reqwest::Client>>> =
+  OnceLock::new();
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,25 +38,17 @@ pub struct ProtocolReply {
   pub thread_url: Option<String>,
 }
 
-pub fn build_protocol_http_client(
+pub fn build_fresh_protocol_http_client(
   proxy_url: Option<&url::Url>,
   timeout_secs: u64,
 ) -> Result<reqwest::Client, String> {
-  let cache_key = (
-    proxy_url.map(|u| u.as_str().to_string()).unwrap_or_default(),
-    timeout_secs,
-  );
-  let cache = PROTOCOL_CLIENT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-  if let Ok(guard) = cache.lock() {
-    if let Some(existing) = guard.get(&cache_key) {
-      return Ok(existing.clone());
-    }
-  }
-
   let mut builder = crate::platform::new_reqwest_client_builder()
     .user_agent(CHROME_UA)
     .connect_timeout(Duration::from_secs(10))
-    .timeout(Duration::from_secs(timeout_secs));
+    .timeout(Duration::from_secs(timeout_secs))
+    .pool_idle_timeout(Duration::from_secs(30))
+    .pool_max_idle_per_host(4)
+    .tcp_keepalive(Duration::from_secs(30));
 
   if let Some(upstream) = proxy_url {
     let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream)?;
@@ -64,9 +57,79 @@ pub fn build_protocol_http_client(
     builder = builder.proxy(proxy);
   }
 
-  let built = builder
+  builder
     .build()
-    .map_err(|e| format!("Failed to initialize protocol HTTP client: {e}"))?;
+    .map_err(|e| format!("Failed to initialize protocol HTTP client: {e}"))
+}
+
+pub fn evict_protocol_http_client(proxy_url: Option<&url::Url>) {
+  let Some(upstream) = proxy_url else {
+    return;
+  };
+  let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream).ok();
+  if let Some(cache) = PROTOCOL_CLIENT_CACHE.get() {
+    if let Ok(mut guard) = cache.lock() {
+      guard.retain(|(k, _), _| {
+        k != upstream.as_str() && effective.as_ref().is_none_or(|e| k != e.as_str())
+      });
+    }
+  }
+}
+
+pub fn classify_transport_hint(
+  chain: &str,
+  is_timeout: bool,
+  is_connect: bool,
+) -> Option<&'static str> {
+  let lower = chain.to_ascii_lowercase();
+  if lower.contains("503") || lower.contains("tunnel") {
+    Some("Proxy tunnel unavailable; check the account proxy or system proxy node")
+  } else if lower.contains("407") {
+    Some("Proxy authentication failed (HTTP 407)")
+  } else if is_timeout || lower.contains("timed out") || lower.contains("timeout") {
+    Some("Connection timed out")
+  } else if is_connect {
+    Some("Network connection failed; check the proxy or network")
+  } else {
+    None
+  }
+}
+
+pub fn format_reqwest_error(err: &reqwest::Error) -> String {
+  use std::error::Error as _;
+  let mut parts = vec![err.to_string()];
+  let mut cur = err.source();
+  while let Some(src) = cur {
+    let s = src.to_string();
+    if !parts.last().is_some_and(|p| p == &s) {
+      parts.push(s);
+    }
+    cur = src.source();
+  }
+  let chain = parts.join(": ");
+  match classify_transport_hint(&chain, err.is_timeout(), err.is_connect()) {
+    Some(hint) => format!("{hint} ({chain})"),
+    None => chain,
+  }
+}
+
+pub fn build_protocol_http_client(
+  proxy_url: Option<&url::Url>,
+  timeout_secs: u64,
+) -> Result<reqwest::Client, String> {
+  let Some(upstream) = proxy_url else {
+    return build_fresh_protocol_http_client(None, timeout_secs);
+  };
+  let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream)?;
+  let cache_key = (effective.as_str().to_string(), timeout_secs);
+  let cache = PROTOCOL_CLIENT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+  if let Ok(guard) = cache.lock() {
+    if let Some(existing) = guard.get(&cache_key) {
+      return Ok(existing.clone());
+    }
+  }
+
+  let built = build_fresh_protocol_http_client(Some(upstream), timeout_secs)?;
   if let Ok(mut guard) = cache.lock() {
     if guard.len() > 32 {
       guard.clear();
@@ -100,16 +163,21 @@ pub fn extract_markdown_media(text: &str) -> Vec<GroupMediaAttachment> {
             && seen.insert(url.to_string())
           {
             let lower = url.to_ascii_lowercase();
-            let kind = if lower.contains(".mp4") || lower.contains(".webm") || lower.contains(".mov") {
-              "video"
-            } else {
-              "image"
-            };
+            let kind =
+              if lower.contains(".mp4") || lower.contains(".webm") || lower.contains(".mov") {
+                "video"
+              } else {
+                "image"
+              };
             out.push(GroupMediaAttachment {
               kind: kind.to_string(),
               url: url.to_string(),
               mime_type: None,
-              name: if alt.is_empty() { None } else { Some(alt.to_string()) },
+              name: if alt.is_empty() {
+                None
+              } else {
+                Some(alt.to_string())
+              },
             });
           }
           i = url_start + close_paren + 1;
@@ -163,11 +231,39 @@ mod tests {
 
   #[test]
   fn extract_markdown_media_deduplicates_and_classifies() {
-    let md = "看图 ![img](https://cdn.example.com/a.png) 和 ![vid](https://cdn.example.com/b.mp4) 以及重复 ![dup](https://cdn.example.com/a.png)";
+    let md = "See image ![img](https://cdn.example.com/a.png) and ![vid](https://cdn.example.com/b.mp4) and duplicate ![dup](https://cdn.example.com/a.png)";
     let list = extract_markdown_media(md);
     assert_eq!(list.len(), 2);
     assert_eq!(list[0].kind, "image");
     assert_eq!(list[0].url, "https://cdn.example.com/a.png");
     assert_eq!(list[1].kind, "video");
+  }
+
+  #[test]
+  fn classify_transport_hint_identifies_proxy_tunnel_and_timeout() {
+    assert_eq!(
+      classify_transport_hint(
+        "hyper::Error(Connect, TunnelUnsuccessful): 503",
+        false,
+        true
+      ),
+      Some("Proxy tunnel unavailable; check the account proxy or system proxy node")
+    );
+    assert_eq!(
+      classify_transport_hint("proxy authentication required: 407", false, true),
+      Some("Proxy authentication failed (HTTP 407)")
+    );
+    assert_eq!(
+      classify_transport_hint("operation timed out", true, false),
+      Some("Connection timed out")
+    );
+    assert_eq!(
+      classify_transport_hint("connection refused", false, true),
+      Some("Network connection failed; check the proxy or network")
+    );
+    assert_eq!(
+      classify_transport_hint("unexpected eof", false, false),
+      None
+    );
   }
 }

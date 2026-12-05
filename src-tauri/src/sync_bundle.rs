@@ -172,9 +172,13 @@ pub fn validate_sync_passphrase(raw: &str) -> Result<String, String> {
   Ok(trimmed.to_string())
 }
 
-pub fn encrypt_sync_bundle(payload: &SyncBundlePayload, passphrase: &str) -> Result<String, String> {
+pub fn encrypt_sync_bundle(
+  payload: &SyncBundlePayload,
+  passphrase: &str,
+) -> Result<String, String> {
   let pass = validate_sync_passphrase(passphrase)?;
-  let plaintext = serde_json::to_vec(payload).map_err(|e| format!("Failed to serialize sync data: {e}"))?;
+  let plaintext =
+    serde_json::to_vec(payload).map_err(|e| format!("Failed to serialize sync data: {e}"))?;
 
   let mut salt = [0u8; 16];
   let mut nonce_bytes = [0u8; 12];
@@ -184,7 +188,8 @@ pub fn encrypt_sync_bundle(payload: &SyncBundlePayload, passphrase: &str) -> Res
   let mut key = [0u8; 32];
   pbkdf2_hmac::<Sha256>(pass.as_bytes(), &salt, PBKDF2_ITERATIONS, &mut key);
 
-  let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| "Failed to initialize the encryptor".to_string())?;
+  let cipher = Aes256Gcm::new_from_slice(&key)
+    .map_err(|_| "Failed to initialize the encryptor".to_string())?;
   let nonce = Nonce::from_slice(&nonce_bytes);
   let ciphertext = cipher
     .encrypt(nonce, plaintext.as_ref())
@@ -207,7 +212,10 @@ pub fn encrypt_sync_bundle(payload: &SyncBundlePayload, passphrase: &str) -> Res
   serde_json::to_string(&env).map_err(|e| format!("Failed to create the encrypted package: {e}"))
 }
 
-pub fn decrypt_sync_bundle(bundle_json: &str, passphrase: &str) -> Result<SyncBundlePayload, String> {
+pub fn decrypt_sync_bundle(
+  bundle_json: &str,
+  passphrase: &str,
+) -> Result<SyncBundlePayload, String> {
   let pass = validate_sync_passphrase(passphrase)?;
   let trimmed = bundle_json.trim();
   if trimmed.is_empty() {
@@ -216,8 +224,9 @@ pub fn decrypt_sync_bundle(bundle_json: &str, passphrase: &str) -> Result<SyncBu
   if trimmed.len() > MAX_SYNC_BODY_BYTES {
     return Err("Sync backup file is too large".to_string());
   }
-  let env: EncryptedSyncEnvelope =
-    serde_json::from_str(trimmed).map_err(|_| "Invalid sync backup format; make sure you are using a .maam encrypted file".to_string())?;
+  let env: EncryptedSyncEnvelope = serde_json::from_str(trimmed).map_err(|_| {
+    "Invalid sync backup format; make sure you are using a .maam encrypted file".to_string()
+  })?;
   if env.magic != SYNC_BUNDLE_MAGIC || env.version != SYNC_BUNDLE_VERSION {
     return Err("Unsupported sync backup version".to_string());
   }
@@ -243,7 +252,8 @@ pub fn decrypt_sync_bundle(bundle_json: &str, passphrase: &str) -> Result<SyncBu
 
   let mut key = [0u8; 32];
   pbkdf2_hmac::<Sha256>(pass.as_bytes(), &salt, env.iterations, &mut key);
-  let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| "Failed to initialize the decryptor".to_string())?;
+  let cipher = Aes256Gcm::new_from_slice(&key)
+    .map_err(|_| "Failed to initialize the decryptor".to_string())?;
   let nonce = Nonce::from_slice(&nonce_bytes);
   let plaintext = cipher
     .decrypt(nonce, ciphertext.as_ref())
@@ -296,16 +306,8 @@ fn is_usable_lan_ipv4(ip: Ipv4Addr) -> bool {
 fn is_virtual_iface_name(name: &str) -> bool {
   let lower = name.trim().to_ascii_lowercase();
   if lower == "lo"
-    || (lower.starts_with("lo")
-      && lower
-        .as_bytes()
-        .get(2)
-        .is_some_and(|b| b.is_ascii_digit()))
-    || (lower.starts_with("ap")
-      && lower
-        .as_bytes()
-        .get(2)
-        .is_some_and(|b| b.is_ascii_digit()))
+    || (lower.starts_with("lo") && lower.as_bytes().get(2).is_some_and(|b| b.is_ascii_digit()))
+    || (lower.starts_with("ap") && lower.as_bytes().get(2).is_some_and(|b| b.is_ascii_digit()))
   {
     return true;
   }
@@ -347,23 +349,16 @@ fn is_virtual_iface_name(name: &str) -> bool {
 
 fn score_lan_candidate(iface_name: &str, ip: Ipv4Addr) -> i32 {
   let lower = iface_name.trim().to_ascii_lowercase();
-  let mut score = if matches!(
-    lower.as_str(),
-    "en0" | "wlan0" | "wi-fi" | "wifi" | "wlan"
-  ) {
+  let mut score = if matches!(lower.as_str(), "en0" | "wlan0" | "wi-fi" | "wifi" | "wlan") {
     110
-  } else if (lower.starts_with("en")
-    && lower
-      .as_bytes()
-      .get(2)
-      .is_some_and(|b| b.is_ascii_digit()))
+  } else if (lower.starts_with("en") && lower.as_bytes().get(2).is_some_and(|b| b.is_ascii_digit()))
     || lower.starts_with("wlan")
     || lower.starts_with("eth")
     || lower.contains("wi-fi")
     || lower.contains("wifi")
     || lower.contains("ethernet")
-    || iface_name.contains("以太网")
-    || iface_name.contains("本地连接")
+    || iface_name.contains("\u{4EE5}\u{592A}\u{7F51}")
+    || iface_name.contains("\u{672C}\u{5730}\u{8FDE}\u{63A5}")
   {
     100
   } else {
@@ -483,17 +478,18 @@ pub fn parse_lan_target(
   if let Some((host_port, _)) = addr_str.split_once('/') {
     addr_str = host_port.to_string();
   }
-  let (host_str, port_str) = addr_str
-    .trim()
-    .rsplit_once(':')
-    .ok_or_else(|| "Enter a valid local network sync address (e.g. 192.168.1.10:52345)".to_string())?;
+  let (host_str, port_str) = addr_str.trim().rsplit_once(':').ok_or_else(|| {
+    "Enter a valid local network sync address (e.g. 192.168.1.10:52345)".to_string()
+  })?;
 
   let ip: Ipv4Addr = host_str
     .trim()
     .parse()
     .map_err(|_| "Only local network IPv4 addresses are supported".to_string())?;
   if !(ip.is_private() || ip.is_loopback() || ip.is_link_local()) {
-    return Err("For security, local network sync only allows private or loopback IPv4 addresses".to_string());
+    return Err(
+      "For security, local network sync only allows private or loopback IPv4 addresses".to_string(),
+    );
   }
   let port: u16 = port_str
     .trim()
@@ -523,7 +519,10 @@ pub async fn spawn_lan_sync_server(
   let ip = detect_lan_ipv4()
     .ok_or_else(|| "No available local network IPv4 address found; make sure the device is connected to Wi-Fi or a local network".to_string())?;
   let address = format!("{ip}:{port}");
-  let sync_uri = format!("maam-sync://{address}#{}", percent_encode_component(&passphrase));
+  let sync_uri = format!(
+    "maam-sync://{address}#{}",
+    percent_encode_component(&passphrase)
+  );
   let qr_svg = render_qr_svg(&sync_uri)?;
   let expected_token = derive_lan_token(port, &passphrase);
   let expires_at_ms = now_ms() + ttl_secs.saturating_mul(1000);
@@ -657,7 +656,9 @@ pub async fn fetch_lan_sync_bundle(
     return Err("Incorrect sync passphrase; check it and try again".to_string());
   }
   if !status_line.contains(" 200 ") {
-    return Err(format!("The sender rejected the request or has stopped sharing（{status_line}）"));
+    return Err(format!(
+      "The sender rejected the request or has stopped sharing（{status_line}）"
+    ));
   }
   let body = std::str::from_utf8(&raw[sep + 4..])
     .map_err(|_| "Invalid sync response encoding".to_string())?
@@ -728,7 +729,10 @@ fn sha256_hex(input: &[u8]) -> String {
   let mut hasher = Sha256::new();
   hasher.update(input);
   let digest = hasher.finalize();
-  digest.iter().map(|b| format!("{b:02x}")).collect::<String>()
+  digest
+    .iter()
+    .map(|b| format!("{b:02x}"))
+    .collect::<String>()
 }
 
 fn random_hex(len_bytes: usize) -> String {
@@ -750,14 +754,16 @@ pub fn prepare_relay_drop(
   ttl_secs: u64,
 ) -> Result<PreparedRelayDrop, String> {
   let base_url = normalize_relay_base_url(relay_base_url)?;
-  let plaintext = serde_json::to_vec(payload).map_err(|e| format!("Failed to serialize sync data: {e}"))?;
+  let plaintext =
+    serde_json::to_vec(payload).map_err(|e| format!("Failed to serialize sync data: {e}"))?;
 
   let mut key = [0u8; 32];
   let mut nonce_bytes = [0u8; 12];
   OsRng.fill_bytes(&mut key);
   OsRng.fill_bytes(&mut nonce_bytes);
 
-  let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| "Failed to initialize the encryptor".to_string())?;
+  let cipher = Aes256Gcm::new_from_slice(&key)
+    .map_err(|_| "Failed to initialize the encryptor".to_string())?;
   let nonce = Nonce::from_slice(&nonce_bytes);
   let ciphertext = cipher
     .encrypt(nonce, plaintext.as_ref())
@@ -778,8 +784,8 @@ pub fn prepare_relay_drop(
     ttl_secs: ttl,
     max_downloads: max_dl,
   };
-  let upload_json =
-    serde_json::to_string(&upload).map_err(|e| format!("Failed to create encrypted relay payload: {e}"))?;
+  let upload_json = serde_json::to_string(&upload)
+    .map_err(|e| format!("Failed to create encrypted relay payload: {e}"))?;
   if upload_json.len() > MAX_RELAY_BODY_BYTES {
     return Err("Encrypted sync data exceeds the 2 MB relay limit; export sync using an encrypted backup file instead".to_string());
   }
@@ -830,7 +836,9 @@ pub fn parse_relay_target(
   };
 
   if !(24..=64).contains(&id_part.len())
-    || !id_part.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    || !id_part
+      .bytes()
+      .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
   {
     return Err("Invalid relay channel ID".to_string());
   }
@@ -848,10 +856,9 @@ pub fn parse_relay_target(
   }
   let relay_base_url = normalize_relay_base_url(&raw_u)?;
 
-  let (key_b64, claim_token) = frag_str
-    .trim()
-    .split_once('.')
-    .ok_or_else(|| "Invalid or missing relay key fragment; unable to decrypt end-to-end".to_string())?;
+  let (key_b64, claim_token) = frag_str.trim().split_once('.').ok_or_else(|| {
+    "Invalid or missing relay key fragment; unable to decrypt end-to-end".to_string()
+  })?;
   let key_vec = URL_SAFE_NO_PAD
     .decode(key_b64.trim())
     .map_err(|_| "End-to-end encryption key is corrupted".to_string())?;
@@ -871,9 +878,12 @@ pub fn parse_relay_target(
   })
 }
 
-pub fn decrypt_relay_drop(response_json: &str, key: &[u8; 32]) -> Result<SyncBundlePayload, String> {
-  let drop: RelayDropDownloadBody =
-    serde_json::from_str(response_json.trim()).map_err(|_| "Invalid relay response format".to_string())?;
+pub fn decrypt_relay_drop(
+  response_json: &str,
+  key: &[u8; 32],
+) -> Result<SyncBundlePayload, String> {
+  let drop: RelayDropDownloadBody = serde_json::from_str(response_json.trim())
+    .map_err(|_| "Invalid relay response format".to_string())?;
   let nonce_vec = URL_SAFE_NO_PAD
     .decode(drop.nonce.trim())
     .map_err(|_| "Relay ciphertext nonce is corrupted".to_string())?;
@@ -884,7 +894,8 @@ pub fn decrypt_relay_drop(response_json: &str, key: &[u8; 32]) -> Result<SyncBun
     .decode(drop.ciphertext.trim())
     .map_err(|_| "Relay ciphertext data is corrupted".to_string())?;
 
-  let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| "Failed to initialize the decryptor".to_string())?;
+  let cipher =
+    Aes256Gcm::new_from_slice(key).map_err(|_| "Failed to initialize the decryptor".to_string())?;
   let nonce = Nonce::from_slice(&nonce_vec);
   let plaintext = cipher
     .decrypt(nonce, ciphertext.as_ref())
@@ -951,7 +962,9 @@ pub async fn upload_relay_drop(
   headers.insert("Content-Type".to_string(), "application/json".to_string());
   let (status, body) = relay_http_request(app, "POST", &url, headers, Some(upload_json)).await?;
   if !(200..300).contains(&status) {
-    return Err(format!("Failed to upload to encrypted relay channel（HTTP {status}）：{body}"));
+    return Err(format!(
+      "Failed to upload to encrypted relay channel（HTTP {status}）：{body}"
+    ));
   }
   Ok(())
 }
@@ -966,7 +979,10 @@ pub async fn fetch_relay_drop(
   let (status, body) = relay_http_request(app, "GET", &url, headers, None).await?;
   match status {
     200..=299 => Ok(body),
-    404 => Err("This relay sync code has expired, was destroyed after retrieval, or does not exist".to_string()),
+    404 => Err(
+      "This relay sync code has expired, was destroyed after retrieval, or does not exist"
+        .to_string(),
+    ),
     403 => Err("Invalid relay retrieval credential or attempt limit exceeded".to_string()),
     _ => Err(format!("Relay service error（HTTP {status}）")),
   }
@@ -983,7 +999,9 @@ pub async fn delete_relay_drop(
   if status == 404 || (200..300).contains(&status) {
     Ok(())
   } else {
-    Err(format!("Failed to destroy relay staging data（HTTP {status}）"))
+    Err(format!(
+      "Failed to destroy relay staging data（HTTP {status}）"
+    ))
   }
 }
 
@@ -1041,7 +1059,10 @@ pub fn normalize_webdav_target(
     return Err("Public WebDAV servers must use HTTPS".to_string());
   }
   if !parsed.username().is_empty() || parsed.password().is_some() {
-    return Err("Enter your WebDAV username and password in the dedicated fields below, not in the URL".to_string());
+    return Err(
+      "Enter your WebDAV username and password in the dedicated fields below, not in the URL"
+        .to_string(),
+    );
   }
   if parsed.query().is_some() || parsed.fragment().is_some() {
     return Err("The WebDAV URL must not contain query parameters or a fragment".to_string());
@@ -1054,7 +1075,11 @@ pub fn normalize_webdav_target(
     raw_file.trim_matches('/').to_string()
   };
   let parts: Vec<&str> = clean_filename.split('/').collect();
-  if parts.is_empty() || parts.iter().any(|p| p.is_empty() || *p == "." || *p == "..") {
+  if parts.is_empty()
+    || parts
+      .iter()
+      .any(|p| p.is_empty() || *p == "." || *p == "..")
+  {
     return Err("Invalid WebDAV sync filename".to_string());
   }
   clean_filename = parts.join("/");
@@ -1092,7 +1117,10 @@ fn build_webdav_headers(
   let mut headers = HashMap::new();
   if !username.trim().is_empty() || !password.is_empty() {
     let creds = format!("{}:{}", username.trim(), password);
-    headers.insert("Authorization".to_string(), format!("Basic {}", B64.encode(creds)));
+    headers.insert(
+      "Authorization".to_string(),
+      format!("Basic {}", B64.encode(creds)),
+    );
   }
   if let Some(ct) = content_type {
     headers.insert("Content-Type".to_string(), ct.to_string());
@@ -1163,7 +1191,9 @@ pub async fn test_webdav_connection(
       let (opt_st, _) =
         webdav_http_request(app, "OPTIONS", &base_dir_url, headers.clone(), None).await?;
       if opt_st == 405 {
-        webdav_http_request(app, "HEAD", &base_dir_url, headers.clone(), None).await?.0
+        webdav_http_request(app, "HEAD", &base_dir_url, headers.clone(), None)
+          .await?
+          .0
       } else {
         opt_st
       }
@@ -1176,7 +1206,9 @@ pub async fn test_webdav_connection(
     let (opt_st, _) =
       webdav_http_request(app, "OPTIONS", &base_dir_url, headers.clone(), None).await?;
     if opt_st == 405 {
-      webdav_http_request(app, "HEAD", &base_dir_url, headers.clone(), None).await?.0
+      webdav_http_request(app, "HEAD", &base_dir_url, headers.clone(), None)
+        .await?
+        .0
     } else {
       opt_st
     }
@@ -1185,7 +1217,9 @@ pub async fn test_webdav_connection(
     return Err("WebDAV authentication failed. Check your username or app password.".to_string());
   }
   if status == 404 {
-    return Err("WebDAV directory not found (HTTP 404). Make sure the path exists on your drive.".to_string());
+    return Err(
+      "WebDAV directory not found (HTTP 404). Make sure the path exists on your drive.".to_string(),
+    );
   }
   if !(200..300).contains(&status) {
     return Err(format!("WebDAV service error (HTTP {status})"));
@@ -1222,8 +1256,14 @@ pub async fn upload_webdav_bundle(
   let (base_dir_url, clean_filename, full_url) = normalize_webdav_target(raw_url, raw_filename)?;
   let headers = build_webdav_headers(username, password, Some("application/json; charset=utf-8"));
   #[cfg_attr(target_os = "android", allow(unused_mut))]
-  let (mut status, _) =
-    webdav_http_request(app, "PUT", &full_url, headers.clone(), Some(encrypted_json.clone())).await?;
+  let (mut status, _) = webdav_http_request(
+    app,
+    "PUT",
+    &full_url,
+    headers.clone(),
+    Some(encrypted_json.clone()),
+  )
+  .await?;
   #[cfg(not(target_os = "android"))]
   if status == 409 || status == 404 {
     let mkcol_headers = build_webdav_headers(username, password, None);
@@ -1241,7 +1281,9 @@ pub async fn upload_webdav_bundle(
   let _ = (base_dir_url, clean_filename);
   match status {
     200..=299 => Ok(full_url),
-    401 | 403 => Err("WebDAV authentication failed. Check your username or app password.".to_string()),
+    401 | 403 => {
+      Err("WebDAV authentication failed. Check your username or app password.".to_string())
+    }
     404 | 409 => Err(format!(
       "The remote directory does not exist (HTTP {status}). Create it in your WebDAV drive first."
     )),
@@ -1310,6 +1352,7 @@ mod tests {
         auto_alias: false,
         proxy_url: None,
         custom_url: Some("https://example.org/account".to_string()),
+        proxy_via_relay: false,
         proxy_pool_id: None,
         proxy_pool_node_id: None,
         timezone: Some("America/New_York".to_string()),
@@ -1321,6 +1364,8 @@ mod tests {
         cookie_expires_at_ms: None,
         cookie_session_only: false,
         lightweight_chat: false,
+        cue_agents: Vec::new(),
+        active_cue_agent_uid: None,
       }],
       account_cookies: cookies,
       group_chats: Vec::new(),
@@ -1336,7 +1381,10 @@ mod tests {
     let dec = decrypt_sync_bundle(&encrypted, "pass1234").expect("decrypt ok");
     assert_eq!(dec.accounts.len(), 1);
     assert_eq!(dec.accounts[0].alias, "work@example.com");
-    assert_eq!(dec.accounts[0].custom_url.as_deref(), Some("https://example.org/account"));
+    assert_eq!(
+      dec.accounts[0].custom_url.as_deref(),
+      Some("https://example.org/account")
+    );
     assert_eq!(
       dec.account_cookies["muse:11111111-1111-4111-8111-111111111111"][0].value,
       "secret-val"
